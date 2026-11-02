@@ -1,0 +1,12 @@
+.git
+.gitignore
+node
+node_modules
+samples
+data
+*.md
+start-tool.bat
+start-tool.sh
+deploy-server.sh
+Dockerfile
+docker-compose.yml

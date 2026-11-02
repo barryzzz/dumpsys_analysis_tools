@@ -1058,6 +1058,22 @@ select.btn{
 .device-state.device { background: rgba(63,185,80,.18); color: #3fb950; }
 .device-state.offline, .device-state.unauthorized { background: rgba(248,81,73,.18); color: #f85149; }
 .dm-empty { color: var(--text-muted); font-size: 13px; padding: 8px 2px; }
+.dm-net { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--border-light); }
+.dm-net h4 { margin: 0 0 6px; font-size: 13px; color: var(--text-primary); }
+.dm-net .dm-sub { margin: 0 0 10px; line-height: 1.55; }
+.dm-net code { background: var(--bg-primary); padding: 1px 5px; border-radius: 4px; font-family: var(--mono); }
+.dm-net-row { display: flex; gap: 8px; margin-bottom: 8px; }
+.dm-net-row input { flex: 1 1 auto; min-width: 0; padding: 5px 8px; border: 1px solid var(--border-light); border-radius: 5px; background: var(--bg-primary); color: var(--text-primary); font-size: 12.5px; font-family: var(--mono); }
+.dm-net-row input:focus { outline: none; border-color: var(--accent); }
+.dm-net-row .dm-net-code { flex: 0 0 110px; }
+.dm-net-msg { font-size: 12px; color: var(--text-muted); margin-top: 4px; white-space: pre-wrap; word-break: break-all; line-height: 1.5; }
+.dm-net-msg.ok { color: #3fb950; }
+.dm-net-msg.err { color: #f85149; }
+.dm-usb { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--border-light); }
+.dm-usb h4 { margin: 0 0 6px; font-size: 13px; color: var(--text-primary); }
+.dm-usb .dm-sub { margin: 0 0 10px; line-height: 1.55; }
+.usb-status-text { font-family: var(--mono); font-size: 12.5px; color: var(--accent); padding: 5px 8px; border: 1px dashed var(--border-light); border-radius: 5px; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usb-status-text.off { color: var(--text-muted); }
 
 
 /* ── Stack List 目的速览面板 ── */
@@ -1187,7 +1203,7 @@ select.btn{
     <div class="bridge-bootstrap-text">
         <strong>📡 「从设备抓取」需要 adb 桥接服务运行中</strong>
       <div class="bridge-bootstrap-sub">
-        请先启动 adb 桥接：执行 <code>bash start-tool.sh</code>（或双击 <code>start-tool.bat</code>），保持终端开着即可，然后刷新页面重试。
+        本地使用：执行 <code>bash start-tool.sh</code>（或双击 <code>start-tool.bat</code>），保持终端开着；远程部署：确认服务器上的容器已启动（<code>pg-docker compose up -d</code>），然后刷新页面重试。
       </div>
     </div>
     <button class="btn" onclick="hideBridgeBootstrap()">知道了</button>
@@ -1253,6 +1269,7 @@ select.btn{
       </script>
       <button class="btn" id="load-sample-btn" onclick="loadSelectedSample()" title="根据上方选择的目标版本加载示例 dumpsys 数据">📋 加载示例数据</button>
       <button class="btn" id="grab-device-btn" onclick="grabFromDevice()" title="通过 adb 桥接从设备抓取当前数据源的 dumpsys（containers→activity containers / activities→activity activities / windowcontainers→window containers / SurfaceFlinger→SurfaceFlinger / windows→window windows）。多设备会弹出选择。桥接由 start-tool.sh 启动。">📡 从设备抓取</button>
+      <button class="btn" id="usb-direct-btn" onclick="webusbConnect()" title="通过 WebUSB 在浏览器内直接连接 USB 设备（无需桥接/adb server）。需要 Chrome/Edge + HTTPS（或 localhost、Chrome 启动参数放行的内网 HTTP）。">🔌 USB 直连</button>
       <label class="file-label">
         📁 导入文件
         <input type="file" accept=".txt,.log" onchange="handleFileImport(event)">
@@ -1436,6 +1453,7 @@ select.btn{
 
 <div class="toast" id="toast"></div>
 
+<script src="webusb-bundle.js" defer></script>
 <script>
 /* ========================================================================
    STATE
@@ -1446,6 +1464,9 @@ let targetAndroidVersion = '';
 // adb 桥接服务端口（由 start-tool.sh / adb-bridge.js 提供，默认 7788；可用 ?adbport= 覆盖）
 // 注意：桥接端口被占会自动顺延（7788→7789…），页面加载时会自动探测实际端口（见 detectBridgePort）
 let ADB_BRIDGE_PORT = (new URLSearchParams(location.search).get('adbport')) || 7788;
+// 运行时解析出的桥接基地址与来源：local = 访问者本机 adb，server = 部署服务器 adb
+let ADB_BRIDGE_BASE = '';
+let ADB_BRIDGE_MODE = '';
 let hasUserData = false;
 let parsedForest = [];
 let sfForest = [];          // SurfaceFlinger 层级树（SF 数据源「层级树」视图用）：A14+ 用 parseLayerHierarchy(树形段)，A12/13 旧格式用 parseSfHierarchyLegacy(TimeStats 段 parent= 重建)
@@ -18594,26 +18615,101 @@ function adbCommandLabel(cmd) {
 }
 
 function adbBridgeBase() {
+  if (ADB_BRIDGE_BASE) return ADB_BRIDGE_BASE;
+  // 尚未完成探测时的兜底：http(s) 页面用同源，file:// 用本机默认端口
+  if (location.protocol === 'http:' || location.protocol === 'https:') {
+    return location.origin;
+  }
   return 'http://127.0.0.1:' + ADB_BRIDGE_PORT;
 }
 
-// 自动探测桥接实际端口（桥接被占会顺延 7788→7789…）。页面加载时调用，
-// 命中则更新 ADB_BRIDGE_PORT；全失败返回 false（保持默认端口，走离线流程）。
-async function detectBridgePort() {
-  // 显式指定了 ?adbport= 则直接信任，不探测
-  const explicit = new URLSearchParams(location.search).get('adbport');
-  if (explicit) return true;
-  for (let p = 7788; p <= 7798; p++) {
-    try {
-      const ctrl = new AbortController();
-      const t = setTimeout(function () { ctrl.abort(); }, 600);
-      const resp = await fetch('http://127.0.0.1:' + p + '/ping', { signal: ctrl.signal });
+function bridgeModeLabel() {
+  if (ADB_BRIDGE_MODE === 'local') return 'adb 本机桥接在线';
+  if (ADB_BRIDGE_MODE === 'server') return 'adb 服务器桥接在线';
+  return 'adb 桥接在线';
+}
+
+function syncBridgeTitle() {
+  const el = document.getElementById('adb-status');
+  if (el && ADB_BRIDGE_BASE) el.title = '当前 adb 桥接：' + ADB_BRIDGE_BASE;
+}
+
+function probeBridge(base, timeoutMs) {
+  return new Promise(function (resolve) {
+    const ctrl = new AbortController();
+    const t = setTimeout(function () { ctrl.abort(); }, timeoutMs || 1500);
+    fetch(base + '/ping', { signal: ctrl.signal }).then(function (r) {
       clearTimeout(t);
-      if (resp.ok) {
-        ADB_BRIDGE_PORT = p;
-        return true;
-      }
-    } catch (_) { /* 该端口无服务，继续探测 */ }
+      resolve(r.ok);
+    }).catch(function () {
+      clearTimeout(t);
+      resolve(false);
+    });
+  });
+}
+
+async function findLocalBridgePort(ports) {
+  const list = (ports && ports.length) ? ports : (function () {
+    const a = [];
+    for (let p = 7788; p <= 7798; p++) a.push(p);
+    return a;
+  })();
+  const results = await Promise.all(list.map(function (p) {
+    if (!p) return Promise.resolve(0);
+    return probeBridge('http://127.0.0.1:' + p, 700).then(function (ok) { return ok ? p : 0; });
+  }));
+  for (let i = 0; i < results.length; i++) {
+    if (results[i]) return results[i];
+  }
+  return 0;
+}
+
+// 解析桥接地址：访问者本机优先（手机插在访问者电脑上时，整条抓取链路留在访问者侧），
+// 探测不到再回落到页面同源（服务器容器内的 adb）。
+// 可用 ?bridge=local 或 ?bridge=server 强制选择。
+async function detectBridgePort() {
+  const qs = new URLSearchParams(location.search);
+  const force = qs.get('bridge');
+  const explicitPort = qs.get('adbport');
+  const isHttp = location.protocol === 'http:' || location.protocol === 'https:';
+
+  // file:// 打开：桥接只能在本机 127.0.0.1；显式 adbport 直接信任（沿用原行为）
+  if (!isHttp) {
+    if (explicitPort) {
+      ADB_BRIDGE_PORT = parseInt(explicitPort, 10) || 7788;
+      ADB_BRIDGE_BASE = 'http://127.0.0.1:' + ADB_BRIDGE_PORT;
+      ADB_BRIDGE_MODE = 'local';
+      return true;
+    }
+    const p = await findLocalBridgePort([]);
+    if (!p) return false;
+    ADB_BRIDGE_PORT = p;
+    ADB_BRIDGE_BASE = 'http://127.0.0.1:' + p;
+    ADB_BRIDGE_MODE = 'local';
+    return true;
+  }
+
+  // http(s)：先探测访问者本机桥接
+  if (force !== 'server') {
+    const ports = explicitPort ? [parseInt(explicitPort, 10)] : null;
+    const p = await findLocalBridgePort(ports);
+    if (p) {
+      ADB_BRIDGE_PORT = p;
+      ADB_BRIDGE_BASE = 'http://127.0.0.1:' + p;
+      ADB_BRIDGE_MODE = 'local';
+      return true;
+    }
+    if (force === 'local') return false;
+  }
+
+  // 回落到部署服务器的同源桥接
+  if (force !== 'local') {
+    const ok = await probeBridge(location.origin, 3000);
+    if (ok) {
+      ADB_BRIDGE_BASE = location.origin;
+      ADB_BRIDGE_MODE = 'server';
+      return true;
+    }
   }
   return false;
 }
@@ -18652,14 +18748,28 @@ async function fetchDevicesViaBridge() {
 }
 
 // 设备选择弹窗
+let _deviceModalCommand = null;
 function showDeviceModal(devices, command) {
+  _deviceModalCommand = command;
   const mask = document.getElementById('device-modal');
   const list = document.getElementById('device-list');
   list.innerHTML = '';
+  const netMsgEl = document.getElementById('net-msg');
+  if (netMsgEl) { netMsgEl.textContent = ''; netMsgEl.className = 'dm-net-msg'; }
+  const connectEl = document.getElementById('net-connect-host');
+  if (connectEl && !connectEl.value) {
+    try { connectEl.value = localStorage.getItem('dumpsys.lastWirelessHost') || ''; } catch (_) {}
+  }
   const online = devices.filter(function (d) { return d.state === 'device'; });
   const showList = online.length ? online : devices;
+  const subEl = document.querySelector('#device-modal .dm-sub');
+  if (subEl) {
+    subEl.textContent = showList.length
+      ? '检测到多台设备，请选择其中一台抓取当前数据源对应的 dumpsys 输出。'
+      : '未检测到可用设备：请通过 USB 连接并在手机上授权，或使用下方「无线调试连接」。';
+  }
   if (showList.length === 0) {
-    list.innerHTML = '<div class="dm-empty">没有可用设备（均已 offline / unauthorized）。请检查 USB 连接与授权。</div>';
+    list.innerHTML = '<div class="dm-empty">没有可用设备：请通过 USB 连接并在手机上授权，或使用下方「无线调试连接」。</div>';
   }
   showList.forEach(function (d) {
     const row = document.createElement('div');
@@ -18694,6 +18804,171 @@ function closeDeviceModal() {
   if (mask) mask.classList.remove('show');
 }
 
+/* ---- 无线调试接入（远程服务器推荐方式） ---- */
+function netMsg(text, cls) {
+  const el = document.getElementById('net-msg');
+  if (!el) return;
+  el.textContent = text;
+  el.className = 'dm-net-msg' + (cls ? ' ' + cls : '');
+}
+
+async function bridgeAdbAction(action, params) {
+  const qs = Object.keys(params).map(function (k) {
+    return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]);
+  }).join('&');
+  const ctrl = new AbortController();
+  const t = setTimeout(function () { ctrl.abort(); }, 100000);
+  let resp;
+  try {
+    resp = await fetch(adbBridgeBase() + '/' + action + '?' + qs, { signal: ctrl.signal });
+  } finally {
+    clearTimeout(t);
+  }
+  const text = await resp.text();
+  if (!resp.ok) throw new Error((text || ('HTTP ' + resp.status)).trim());
+  return text.trim();
+}
+
+async function refreshDeviceList(msg) {
+  try {
+    const devices = await fetchDevicesViaBridge();
+    showDeviceModal(devices, _deviceModalCommand);
+    if (msg) netMsg(msg, 'ok');
+  } catch (e) {
+    netMsg('刷新设备失败：' + e.message, 'err');
+  }
+}
+
+async function pairWirelessDevice() {
+  const hostEl = document.getElementById('net-pair-host');
+  const codeEl = document.getElementById('net-pair-code');
+  const host = (hostEl ? hostEl.value : '').trim();
+  const code = (codeEl ? codeEl.value : '').trim();
+  if (!host) { netMsg('请填写配对地址（手机「无线调试 → 使用配对码配对设备」中显示的 ip:port）', 'err'); return; }
+  netMsg('正在配对 ' + host + ' …（手机端弹出请求时请确认）');
+  try {
+    const out = await bridgeAdbAction('pair', { host: host, code: code });
+    if (codeEl) codeEl.value = '';
+    netMsg('配对成功：' + out + '\n请回到「无线调试」主页面，把显示的「IP 地址和端口」填入下方后点击「连接」。', 'ok');
+  } catch (e) {
+    netMsg('配对失败：' + e.message, 'err');
+  }
+}
+
+async function connectWirelessDevice() {
+  const hostEl = document.getElementById('net-connect-host');
+  const host = (hostEl ? hostEl.value : '').trim();
+  if (!host) { netMsg('请填写连接地址（无线调试主页面的 ip:port）', 'err'); return; }
+  netMsg('正在连接 ' + host + ' …');
+  try {
+    const out = await bridgeAdbAction('connect', { host: host });
+    try { localStorage.setItem('dumpsys.lastWirelessHost', host); } catch (_) {}
+    await refreshDeviceList('连接成功：' + out);
+  } catch (e) {
+    netMsg('连接失败：' + e.message, 'err');
+  }
+}
+
+/* ---- WebUSB 直连（浏览器内 ADB，见 webusb-bundle.js） ---- */
+const USB_COMMAND_MAP = {
+  containers: ['dumpsys', 'activity', 'containers'],
+  activities: ['dumpsys', 'activity', 'activities'],
+  viewtop: ['dumpsys', 'activity', 'top'],
+  amstack: ['am', 'stack', 'list'],
+  windowcontainers: ['dumpsys', 'window', 'containers'],
+  surfaceflinger: ['dumpsys', 'SurfaceFlinger'],
+  window: ['dumpsys', 'window', 'windows'],
+  input: ['dumpsys', 'input'],
+  display: ['dumpsys', 'window', 'displays']
+};
+
+function hasUsbAdb() {
+  return typeof window.WebUsbAdb !== 'undefined';
+}
+
+function updateUsbStatus() {
+  const st = document.getElementById('usb-status-text');
+  const disBtn = document.getElementById('usb-disconnect-btn');
+  const directBtn = document.getElementById('usb-direct-btn');
+  if (!hasUsbAdb()) {
+    if (st) { st.textContent = '当前浏览器不支持 WebUSB'; st.className = 'usb-status-text off'; }
+    if (directBtn) directBtn.style.display = 'none';
+    return;
+  }
+  if (window.WebUsbAdb.isConnected()) {
+    const name = window.WebUsbAdb.getName();
+    if (st) {
+      st.textContent = '已连接：' + window.WebUsbAdb.getSerial() + (name ? '（' + name + '）' : '');
+      st.className = 'usb-status-text';
+    }
+    if (disBtn) disBtn.style.display = '';
+    if (directBtn) directBtn.title = 'USB 直连已连接 ' + window.WebUsbAdb.getSerial() + '；点击重新选择设备';
+  } else {
+    if (st) {
+      st.textContent = window.WebUsbAdb.isSupported() ? '未连接' : '不支持：需要 Chrome/Edge + HTTPS';
+      st.className = 'usb-status-text off';
+    }
+    if (disBtn) disBtn.style.display = 'none';
+    if (directBtn) directBtn.title = '通过 WebUSB 在浏览器内直接连接 USB 设备（无需桥接/adb server）。需要 Chrome/Edge + HTTPS（或 localhost、Chrome 启动参数放行的内网 HTTP）。';
+  }
+}
+
+async function webusbConnect() {
+  if (!hasUsbAdb()) {
+    showToast('当前浏览器不支持 WebUSB（需要 Chrome/Edge，且页面为 HTTPS 或 localhost）', 'error');
+    return;
+  }
+  if (!window.WebUsbAdb.isSupported()) {
+    showToast('WebUSB 不可用：需要 Chrome/Edge + HTTPS（内网 HTTP 可用 Chrome 参数 --unsafely-treat-insecure-origin-as-secure 放行）', 'error');
+    return;
+  }
+  showToast('请在弹出的设备列表中选择你的 Android 手机 …', 'success');
+  try {
+    const info = await window.WebUsbAdb.connect();
+    updateUsbStatus();
+    showToast('USB 直连成功：' + info.serial + '（首次连接请在手机上确认 USB 调试授权）', 'success');
+  } catch (e) {
+    updateUsbStatus();
+    showToast('USB 直连失败：' + (e && e.message ? e.message : e), 'error');
+  }
+}
+
+async function webusbDisconnect() {
+  if (!hasUsbAdb()) return;
+  try { await window.WebUsbAdb.disconnect(); } catch (e) {
+    showToast('断开失败：' + (e && e.message ? e.message : e), 'error');
+    return;
+  }
+  updateUsbStatus();
+  showToast('USB 直连已断开', 'success');
+}
+
+// 通过 WebUSB 抓取并填充（与桥接路径 doGrabViaBridge 一致的下游逻辑）
+async function doGrabViaUsb(command) {
+  const serial = window.WebUsbAdb.getSerial();
+  let args = USB_COMMAND_MAP[command];
+  if (!args) { showToast('该数据源不支持 USB 抓取：' + command, 'error'); return; }
+  if (command === 'viewtop') {
+    const tEl = document.getElementById('view-target-input');
+    const t = tEl ? tEl.value.trim() : '';
+    if (t) args = ['dumpsys', 'activity'].concat(t.split(/\s+/).filter(Boolean));
+  }
+  showToast('正在通过 USB 从设备 ' + serial + ' 抓取 dumpsys ' + adbCommandLabel(command) + ' …', 'success');
+  try {
+    const r = await window.WebUsbAdb.runDump(args);
+    if (r.exitCode !== 0 && r.exitCode !== undefined) {
+      showToast('设备返回退出码 ' + r.exitCode + (r.stderr ? '：' + r.stderr.trim().slice(0, 200) : ''), 'error');
+      return;
+    }
+    const text = r.stdout;
+    if (!text || !text.trim()) { showToast('设备返回为空，可能该数据源无输出', 'error'); return; }
+    fillAndParse(text);
+    showToast('已抓取并解析（USB 设备 ' + serial + '）', 'success');
+  } catch (e) {
+    showToast('USB 抓取失败：' + (e && e.message ? e.message : e), 'error');
+  }
+}
+
 // 桥接：选定设备后抓取并填充
 async function doGrabViaBridge(serial, command) {
   showToast('正在从设备 ' + serial + ' 抓取 dumpsys ' + adbCommandLabel(command) + ' …', 'success');
@@ -18711,7 +18986,9 @@ async function doGrabViaBridge(serial, command) {
 async function fetchAndDispatchDevices(command) {
   const devices = await fetchDevicesViaBridge();
   if (!devices.length) {
-    showToast('未检测到已连接设备：请确认设备已通过 USB/无线连接并授权。', 'error');
+    // 不再只弹 toast：打开设备面板，用户可直接用无线调试接入
+    showDeviceModal(devices, command);
+    netMsg('未检测到设备：请检查 USB 连接与手机授权，或使用下方「无线调试连接」接入。', 'err');
     return;
   }
   const online = devices.filter(function (d) { return d.state === 'device'; });
@@ -18741,9 +19018,14 @@ function waitForBridgeUp(timeoutMs) {
   });
 }
 
-// 主入口：走 adb 桥接（由用户自行执行 start-tool.sh 控制开关），自动重试 + 等待
+// 主入口：优先 WebUSB 直连（若已连接），否则走 adb 桥接（本机优先/服务器兜底），自动重试 + 等待
 async function grabFromDevice() {
   const command = dataSourceToAdbCommand(dataSource);
+
+  if (hasUsbAdb() && window.WebUsbAdb.isConnected()) {
+    await doGrabViaUsb(command);
+    return;
+  }
 
   // 尝试桥接（自动重试 3 次，每次间隔 800ms —— 覆盖桥接刚启动未就绪的场景）
   showToast('正在连接 adb 桥接服务 …', 'success');
@@ -18786,7 +19068,8 @@ async function checkAdbBridge() {
     await fetch(adbBridgeBase() + '/ping', { signal: ctrl.signal });
     clearTimeout(t);
     dot.className = 'adb-dot online';
-    txt.textContent = 'adb 桥接在线';
+    txt.textContent = bridgeModeLabel();
+    syncBridgeTitle();
     if (boot) boot.style.display = 'none';
   } catch (e) {
     dot.className = 'adb-dot offline';
@@ -18817,7 +19100,8 @@ function startBridgeHeartbeat() {
         var dot = document.getElementById('adb-dot');
         var txt = document.getElementById('adb-status-text');
         if (dot) dot.className = 'adb-dot online';
-        if (txt && txt.textContent !== 'adb 桥接在线') txt.textContent = 'adb 桥接在线';
+        if (txt && txt.textContent !== bridgeModeLabel()) txt.textContent = bridgeModeLabel();
+        syncBridgeTitle();
       }).catch(function () {
         clearTimeout(t);
         var dot = document.getElementById('adb-dot');
@@ -18828,7 +19112,15 @@ function startBridgeHeartbeat() {
     } catch (_) { /* 忽略 */ }
   }, 10000);
 }
+// 远程共享部署时，关闭任意一个浏览器标签页都不能停掉服务端桥接；
+// 仅当页面从本机回环地址（或 file://）打开时才发送 /shutdown。
+function isLocalBridgeHost() {
+  if (location.protocol === 'file:') return true;
+  const h = location.hostname;
+  return h === '127.0.0.1' || h === 'localhost' || h === '::1' || h === '[::1]';
+}
 function stopBridgeOnUnload() {
+  if (!isLocalBridgeHost()) return;
   try {
     if (navigator.sendBeacon) {
       navigator.sendBeacon(adbBridgeBase() + '/shutdown');
@@ -18920,6 +19212,7 @@ window.addEventListener('DOMContentLoaded', function() {
     startBridgeHeartbeat();
   });
   initDetailsPanel();
+  updateUsbStatus();
 });
 </script>
 
@@ -18929,7 +19222,31 @@ window.addEventListener('DOMContentLoaded', function() {
     <h3>选择要抓取的设备</h3>
     <p class="dm-sub">检测到多台设备，请选择其中一台抓取当前数据源对应的 dumpsys 输出。</p>
     <div id="device-list"></div>
+    <div class="dm-usb" id="dm-usb">
+      <h4>🔌 USB 直连（WebUSB）</h4>
+      <p class="dm-sub">浏览器直接连接插在本机 USB 上的设备，无需桥接与 adb server。需要 Chrome/Edge，且页面为 HTTPS（内网 HTTP 可用 Chrome 参数 <code>--unsafely-treat-insecure-origin-as-secure</code> 放行）。首次连接需在手机上确认 USB 调试授权。</p>
+      <div class="dm-net-row">
+        <span class="usb-status-text" id="usb-status-text">未连接</span>
+        <button class="btn small primary" onclick="webusbConnect()">连接 USB 设备</button>
+        <button class="btn small" id="usb-disconnect-btn" onclick="webusbDisconnect()" style="display:none">断开</button>
+      </div>
+    </div>
+    <div class="dm-net">
+      <h4>📶 无线调试连接</h4>
+      <p class="dm-sub">Android 11+：先在「开发者选项 → 无线调试 → 使用配对码配对设备」获取配对地址和 6 位码；配对成功后，把「无线调试」主页面显示的 IP 地址和端口填入下方再连接。Android 10 及以下：USB 执行 <code>adb tcpip 5555</code> 后直接填 <code>手机IP:5555</code> 连接。</p>
+      <div class="dm-net-row">
+        <input id="net-pair-host" type="text" placeholder="配对地址 ip:port" autocomplete="off" spellcheck="false" />
+        <input id="net-pair-code" type="text" inputmode="numeric" placeholder="6 位配对码" autocomplete="off" spellcheck="false" class="dm-net-code" />
+        <button class="btn small" onclick="pairWirelessDevice()">配对</button>
+      </div>
+      <div class="dm-net-row">
+        <input id="net-connect-host" type="text" placeholder="连接地址 ip:port（如 192.168.3.88:5555）" autocomplete="off" spellcheck="false" />
+        <button class="btn small primary" onclick="connectWirelessDevice()">连接</button>
+      </div>
+      <div class="dm-net-msg" id="net-msg"></div>
+    </div>
     <div style="margin-top:12px;text-align:right">
+      <button class="btn" onclick="refreshDeviceList()">🔄 刷新设备</button>
       <button class="btn" onclick="closeDeviceModal()">取消</button>
     </div>
   </div>

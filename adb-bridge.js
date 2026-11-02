@@ -18,7 +18,15 @@
  *   node adb-bridge.js
  * 可选：ADB_BRIDGE_PORT=7788 node adb-bridge.js   （默认 7788）
  *
- * 服务仅监听 127.0.0.1，仅供本机浏览器访问。
+ * 默认仅监听 127.0.0.1（本机使用）。远程/容器部署时：
+ *   ADB_BRIDGE_HOST=0.0.0.0 ADB_BRIDGE_NO_BROWSER=1 node adb-bridge.js
+ * 额外端点（无线调试接入）：
+ *   /connect?host=ip:port        adb connect
+ *   /pair?host=ip:port&code=六位码 adb pair（Android 11+）
+ *   /disconnect?host=ip:port     adb disconnect
+ * 可选：ADB_CONNECT_HOSTS=ip:5555,ip2:5555  启动后自动连接，断线每 60s 重连
+ *
+ * 安全：/shutdown 只接受回环来源（容器 NAT 下默认不可用），避免远程页面关闭服务。
  */
 'use strict';
 
@@ -28,9 +36,14 @@ const path = require('path');
 const { spawn, exec } = require('child_process');
 
 const PORT = parseInt(process.env.ADB_BRIDGE_PORT, 10) || 7788;
-const HOST = '127.0.0.1';
+const HOST = process.env.ADB_BRIDGE_HOST || '127.0.0.1';
+// 远程部署时可配置一组无线设备，桥接启动后自动 adb connect，掉线后定期重连
+const AUTO_CONNECT_HOSTS = (process.env.ADB_CONNECT_HOSTS || '')
+  .split(',').map(function (s) { return s.trim(); }).filter(Boolean);
 // 同目录下的分析工具 HTML，启动时作为静态页面直接提供给浏览器
 const HTML_FILE = path.join(__dirname, 'index.html');
+// WebUSB 前端 bundle（由 Dockerfile webbuild 阶段用 esbuild 打包生成）
+const WEBUSB_BUNDLE_FILE = path.join(__dirname, 'webusb-bundle.js');
 // dumpsys 可能输出很大（containers 几十 KB ~ 几 MB），放宽缓冲与超时
 const MAX_BUFFER = 64 * 1024 * 1024;
 const DUMP_TIMEOUT = 120000;
@@ -139,6 +152,17 @@ function parseDevices(raw) {
   return devices;
 }
 
+// 限制 adb connect/pair 的目标参数：只允许常见主机/IP 字符，且不能以 '-' 开头（防止注入 adb 选项）
+function isValidAdbHost(host) {
+  return typeof host === 'string' && host.length > 0 && host.length <= 100 &&
+    /^[A-Za-z0-9._:\[\]-]+$/.test(host) && host.charAt(0) !== '-';
+}
+
+function isLoopbackRequest(req) {
+  const addr = (req.socket && req.socket.remoteAddress) || '';
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
 // 运行一个 adb 命令，返回 Promise<{stdout, stderr, code}>
 function runAdb(args, opts) {
   return new Promise((resolve) => {
@@ -172,15 +196,21 @@ function runAdb(args, opts) {
   });
 }
 
-// 静态托管分析工具 HTML 页面
-function serveHtml(res) {
-  fs.readFile(HTML_FILE, (err, data) => {
+// 静态文件（仅白名单：index.html / webusb-bundle.js）
+const STATIC_FILES = {
+  '/': { file: HTML_FILE, type: 'text/html; charset=utf-8' },
+  '/index.html': { file: HTML_FILE, type: 'text/html; charset=utf-8' },
+  '/webusb-bundle.js': { file: WEBUSB_BUNDLE_FILE, type: 'text/javascript; charset=utf-8' }
+};
+
+function serveStatic(res, entry) {
+  fs.readFile(entry.file, (err, data) => {
     if (err) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('未找到分析工具 HTML（' + HTML_FILE + '）。请确认 adb-bridge.js 与 index.html 在同一目录。');
+      res.end('未找到静态文件：' + entry.file);
       return;
     }
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.writeHead(200, { 'Content-Type': entry.type });
     res.end(data);
   });
 }
@@ -210,8 +240,8 @@ const server = http.createServer(async (req, res) => {
 
   try {
     // 静态托管分析工具本身：访问 http://127.0.0.1:7788/ 即可打开工具页面
-    if (method === 'GET' && (path === '/' || path === '/index.html')) {
-      serveHtml(res);
+    if (method === 'GET' && STATIC_FILES[path]) {
+      serveStatic(res, STATIC_FILES[path]);
       return;
     }
 
@@ -221,8 +251,47 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (path === '/shutdown') {
+      // 远程共享部署：任何局域网页面都不得关掉服务；仅本机回环可用
+      if (!isLoopbackRequest(req) && process.env.ADB_ALLOW_REMOTE_SHUTDOWN !== '1') {
+        sendJson(res, 403, { ok: false, message: '远程部署不允许关闭桥接服务' });
+        return;
+      }
       sendJson(res, 200, { ok: true, message: 'shutting down' });
       gracefulShutdown();
+      return;
+    }
+
+    if (path === '/connect' || path === '/pair' || path === '/disconnect') {
+      const host = (url.searchParams.get('host') || '').trim();
+      if (!isValidAdbHost(host)) {
+        sendText(res, 400, 'host 参数非法（应为 ip:port，如 192.168.3.88:5555）');
+        return;
+      }
+      let args;
+      if (path === '/pair') {
+        const code = (url.searchParams.get('code') || '').trim();
+        if (!/^\d{4,8}$/.test(code)) {
+          sendText(res, 400, '配对码应为 4-8 位数字');
+          return;
+        }
+        args = ['pair', host, code];
+      } else if (path === '/disconnect') {
+        args = ['disconnect', host];
+      } else {
+        args = ['connect', host];
+      }
+      const r = await runAdb(args, { timeout: path === '/pair' ? 90000 : 30000 });
+      const out = (r.stdout + r.stderr).trim();
+      if (r.spawnError) {
+        sendText(res, 500, '执行 adb 失败：' + out);
+        return;
+      }
+      // adb connect/pair 失败时也可能返回 0，需要看输出判断
+      if (r.code !== 0 || /failed|unable to|cannot|error:/i.test(out)) {
+        sendText(res, 500, out || ('adb 退出码 ' + r.code));
+        return;
+      }
+      sendText(res, 200, out || 'ok');
       return;
     }
 
@@ -269,16 +338,37 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+// 自动连接配置的无线设备；每 60s 检查一次，掉线后自动重连
+function autoConnectHosts() {
+  if (!AUTO_CONNECT_HOSTS.length) return;
+  runAdb(['devices'], { timeout: 15000 }).then(function (r) {
+    if (r.spawnError) return;
+    const online = new Set(parseDevices(r.stdout).map(function (d) { return d.serial; }));
+    AUTO_CONNECT_HOSTS.forEach(function (host) {
+      if (online.has(host)) return;
+      runAdb(['connect', host], { timeout: 20000 }).then(function (cr) {
+        const out = (cr.stdout + cr.stderr).trim().split('\n').pop();
+        console.log('[adb-bridge] 自动连接 ' + host + '：' + out);
+      });
+    });
+  });
+}
+
 function onReady() {
   const port = server.address().port;
   // 通过 ?adbport= 把真实监听端口告诉页面，即使因端口被占而顺延也能正确连接
   const url = `http://${HOST}:${port}/?adbport=${port}`;
   console.log(`[adb-bridge] 服务已启动：${url}`);
   startHeartbeatWatcher();
+  if (AUTO_CONNECT_HOSTS.length) {
+    console.log('[adb-bridge] 自动连接设备：' + AUTO_CONNECT_HOSTS.join(', ') + '（每 60s 检查一次）');
+    autoConnectHosts();
+    setInterval(autoConnectHosts, 60000);
+  }
   // 环境变量 ADB_BRIDGE_NO_BROWSER=1 时不自动开浏览器
   // （供 WorkBuddy / 其他宿主在后台托管时使用，避免重复弹出浏览器）
-  if (process.env.ADB_BRIDGE_NO_BROWSER === '1') {
-    console.log('[adb-bridge] ADB_BRIDGE_NO_BROWSER=1，跳过自动打开浏览器（由宿主托管）。');
+  if (process.env.ADB_BRIDGE_NO_BROWSER === '1' || HOST === '0.0.0.0' || HOST === '::') {
+    console.log('[adb-bridge] 后台/容器模式，跳过自动打开浏览器（由宿主托管）。');
     console.log('[adb-bridge] 停止服务请按 Ctrl+C，或关闭页面后自动停止。');
   } else {
     console.log('[adb-bridge] 正在自动打开浏览器……（若未弹出，请手动访问上面的地址）');
