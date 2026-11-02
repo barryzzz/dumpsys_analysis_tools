@@ -15,17 +15,17 @@ echo "  dumpsys 可视化工具启动器"
 echo "============================================================"
 echo
 
-# 1. 定位 Node.js（环境隔离，优先同目录便携版 node/node，其次 PATH，再常见路径 / nvm）
-if [ -x "$(dirname "$0")/node/node" ]; then
-  NODE_BIN="$(dirname "$0")/node/node"
-elif [ -x "$(dirname "$0")/node" ]; then
-  NODE_BIN="$(dirname "$0")/node"
-elif command -v node >/dev/null 2>&1; then
+# 1. 定位 Node.js（优先系统已安装的 Node：PATH → 常见路径 / nvm；最后才用同目录便携版 node/node）
+if command -v node >/dev/null 2>&1; then
   NODE_BIN="node"
 elif [ -x "/usr/local/bin/node" ]; then
   NODE_BIN="/usr/local/bin/node"
 elif [ -x "$HOME/.nvm/versions/node/$(ls -t "$HOME/.nvm/versions/node" 2>/dev/null | head -1)/bin/node" ]; then
   NODE_BIN="$HOME/.nvm/versions/node/$(ls -t "$HOME/.nvm/versions/node" 2>/dev/null | head -1)/bin/node"
+elif [ -x "$(dirname "$0")/node/node" ]; then
+  NODE_BIN="$(dirname "$0")/node/node"
+elif [ -x "$(dirname "$0")/node" ] && [ ! -d "$(dirname "$0")/node" ]; then
+  NODE_BIN="$(dirname "$0")/node"
 fi
 
 if [ -z "$NODE_BIN" ]; then
