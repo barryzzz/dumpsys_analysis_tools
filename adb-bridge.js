@@ -10,8 +10,9 @@
  *     GET /ping                                  -> { ok:true, port }
  *     GET /devices                               -> { devices:[{serial,state,model,product,transportId}] }
  *     GET /dump?device=<serial>&command=<cmd>    -> 原始 dumpsys 文本（text/plain）
- *   cmd 取值：containers | activities | viewtop | amstack | windowcontainers | surfaceflinger | window | input | display
+ *   cmd 取值：containers | activities | viewtop | amstack | windowcontainers | surfaceflinger | window | input | display | gfxinfo
  *     viewtop 可附加 &target=<包名/类名>：有值时命令变为 `dumpsys activity <component>`（指定某个 Activity），否则为 `dumpsys activity top`（前台）
+ *     gfxinfo 可附加 &target=<包名>&framestats=1：有包名时为 `dumpsys gfxinfo <pkg> [framestats]`，否则为 `dumpsys gfxinfo`
  *   cmd 取值：containers | surfaceflinger | window
  *
  * 运行：先确保本机已装 adb 并在 PATH 中，然后：
@@ -86,7 +87,8 @@ const COMMAND_MAP = {
   surfaceflinger: ['shell', 'dumpsys', 'SurfaceFlinger'],
   window: ['shell', 'dumpsys', 'window', 'windows'],
   input: ['shell', 'dumpsys', 'input'],
-  display: ['shell', 'dumpsys', 'window', 'displays']
+  display: ['shell', 'dumpsys', 'window', 'displays'],
+  gfxinfo: ['shell', 'dumpsys', 'gfxinfo']
 };
 
 function sendJson(res, code, obj) {
@@ -310,13 +312,19 @@ const server = http.createServer(async (req, res) => {
       const command = (url.searchParams.get('command') || '').trim();
       const target = (url.searchParams.get('target') || '').trim();
       if (!COMMAND_MAP[command]) {
-        sendText(res, 400, '未知 command：' + command + '（应为 containers|activities|viewtop|amstack|windowcontainers|surfaceflinger|window|input|display）');
+        sendText(res, 400, '未知 command：' + command + '（应为 containers|activities|viewtop|amstack|windowcontainers|surfaceflinger|window|input|display|gfxinfo）');
         return;
       }
       let args = COMMAND_MAP[command].slice();
       if (command === 'viewtop' && target) {
         // 指定 Activity：dumpsys activity <component>（top 关键字替换为 component）
         args = ['shell', 'dumpsys', 'activity'].concat(target.split(/\s+/).filter(Boolean));
+      } else if (command === 'gfxinfo') {
+        const framestats = url.searchParams.get('framestats') === '1';
+        if (target) {
+          args = ['shell', 'dumpsys', 'gfxinfo'].concat(target.split(/\s+/).filter(Boolean));
+          if (framestats && !args.includes('framestats')) args.push('framestats');
+        }
       }
       if (device) args = ['-s', device].concat(args);
       const r = await runAdb(args, { timeout: DUMP_TIMEOUT });
