@@ -6,6 +6,7 @@ import type {
   GfxFrameRaw,
   GfxHzMode,
   GfxProcessData,
+  GfxProcessRowSummary,
   GfxStageBreakdownItem,
   GfxStageKey
 } from './types';
@@ -14,6 +15,13 @@ function percentile(sortedAsc: number[], p: number): number | null {
   if (!sortedAsc.length) return null;
   const idx = Math.min(sortedAsc.length - 1, Math.max(0, Math.ceil((p / 100) * sortedAsc.length) - 1));
   return sortedAsc[idx];
+}
+
+function median(sortedAsc: number[]): number {
+  if (!sortedAsc.length) return 0;
+  const mid = Math.floor(sortedAsc.length / 2);
+  if (sortedAsc.length % 2 === 1) return sortedAsc[mid];
+  return (sortedAsc[mid - 1] + sortedAsc[mid]) / 2;
 }
 
 export function classifyGfxFrameCause(
@@ -59,7 +67,9 @@ export function classifyGfxFrameCause(
   } else if (domKey === 'issueCmd') {
     cause = 'RenderThread 下发绘制指令慢（DrawCall/Overdraw/Shader 复杂）';
   } else if (domKey === 'swapBuffers') {
-    cause = 'SwapBuffers 阻塞（SurfaceFlinger 或 GPU 队列背压）';
+    cause = 'SwapBuffers 提交合成阻塞（SurfaceFlinger 或 BufferQueue 背压）';
+  } else if (domKey === 'gpuWait') {
+    cause = 'GPU 执行等待过长（Swap 后等待 GPU 栅栏完成，属 GPU 渲染瓶颈）';
   }
 
   if (isJank && frame.gpuMs != null && frame.gpuMs > budgetMs * 1.2 && frame.gpuMs > frame.totalMs * 0.85) {
@@ -73,14 +83,20 @@ export function analyzeGfxInfo(proc: GfxProcessData, hzMode: GfxHzMode = 'auto')
   const frames = proc.frames.length > 0 ? proc.frames : proc.profileRows;
   const frameMode = proc.frames.length > 0 ? 'framestats' : proc.profileRows.length > 0 ? 'profile4' : 'summary';
 
-  // 1) 刷新率与预算推导
+  // 1) 刷新率周期与 A12+ FrameDeadline 预算推导
   let detectedIntervalMs: number | null = null;
+  let detectedDeadlineMs: number | null = null;
   if (proc.frames.length > 0) {
     const ivs = proc.frames
       .map((f) => f.frameIntervalMs)
       .filter((v): v is number => v != null)
       .sort((a, b) => a - b);
     if (ivs.length > 0) detectedIntervalMs = ivs[Math.floor(ivs.length / 2)];
+    const dls = proc.frames
+      .map((f) => f.deadlineBudgetMs)
+      .filter((v): v is number => v != null)
+      .sort((a, b) => a - b);
+    if (dls.length > 0) detectedDeadlineMs = median(dls);
   }
   let budgetMs = 1000 / 60;
   let hzLabel = '60 Hz';
@@ -95,35 +111,44 @@ export function analyzeGfxInfo(proc: GfxProcessData, hzMode: GfxHzMode = 'auto')
     hzLabel = `${Math.round(1000 / detectedIntervalMs)} Hz`;
     hzSource = '自动识别自 FrameInterval';
   }
+  // A12+ 自动模式下若存在 FrameDeadline，按 AOSP FrameTimeline 口径（FrameCompleted > FrameDeadline）判定逐帧卡顿
+  const useDeadlineMode = (!hzMode || hzMode === 'auto') && detectedDeadlineMs != null;
+  const effectiveBudgetMs = useDeadlineMode && detectedDeadlineMs != null ? Math.max(budgetMs, detectedDeadlineMs) : budgetMs;
 
-  // 2) 逐帧归因与阶段聚合
-  const stageStatsAll = {} as Record<GfxStageKey, { sum: number; max: number; vals: number[] }>;
-  const stageStatsJank = {} as Record<GfxStageKey, { sum: number; max: number; vals: number[] }>;
+  // 2) 逐帧归因与阶段聚合（同时统计有效帧数与中位 P50）
+  const stageStatsAll = {} as Record<GfxStageKey, { sum: number; max: number; validCount: number; vals: number[] }>;
+  const stageStatsJank = {} as Record<GfxStageKey, { sum: number; max: number; validCount: number; vals: number[] }>;
   for (const s of GFX_STAGES) {
-    stageStatsAll[s.key] = { sum: 0, max: 0, vals: [] };
-    stageStatsJank[s.key] = { sum: 0, max: 0, vals: [] };
+    stageStatsAll[s.key] = { sum: 0, max: 0, validCount: 0, vals: [] };
+    stageStatsJank[s.key] = { sum: 0, max: 0, validCount: 0, vals: [] };
   }
 
   const enrichedFrames: GfxEnrichedFrame[] = frames.map((f) => {
-    const c = classifyGfxFrameCause(f, budgetMs);
-    const isJank = f.totalMs > budgetMs;
-    const isSevere = f.totalMs > budgetMs * 2;
+    const frameBudget = useDeadlineMode && f.deadlineBudgetMs != null ? f.deadlineBudgetMs : budgetMs;
+    const c = classifyGfxFrameCause(f, frameBudget);
+    const isJank = f.totalMs > frameBudget;
+    const isSevere = f.totalMs > Math.max(frameBudget * 1.5, budgetMs * 2);
     for (const s of GFX_STAGES) {
+      const valid = f.stageValid ? f.stageValid[s.key] : true;
       const v = f.stages[s.key] || 0;
-      stageStatsAll[s.key].sum += v;
-      if (v > stageStatsAll[s.key].max) stageStatsAll[s.key].max = v;
-      stageStatsAll[s.key].vals.push(v);
-      if (isJank) {
-        stageStatsJank[s.key].sum += v;
-        if (v > stageStatsJank[s.key].max) stageStatsJank[s.key].max = v;
-        stageStatsJank[s.key].vals.push(v);
+      if (valid) {
+        stageStatsAll[s.key].validCount++;
+        stageStatsAll[s.key].sum += v;
+        if (v > stageStatsAll[s.key].max) stageStatsAll[s.key].max = v;
+        stageStatsAll[s.key].vals.push(v);
+        if (isJank) {
+          stageStatsJank[s.key].validCount++;
+          stageStatsJank[s.key].sum += v;
+          if (v > stageStatsJank[s.key].max) stageStatsJank[s.key].max = v;
+          stageStatsJank[s.key].vals.push(v);
+        }
       }
     }
     return {
       ...f,
       isJank,
       isSevere,
-      overBudgetMs: f.totalMs - budgetMs,
+      overBudgetMs: f.totalMs - frameBudget,
       domKey: c.domKey,
       domVal: c.domVal,
       domShare: c.domShare,
@@ -175,50 +200,124 @@ export function analyzeGfxInfo(proc: GfxProcessData, hzMode: GfxHzMode = 'auto')
       short: s.short,
       thread: s.thread,
       color: s.color,
-      avgAll: enrichedFrames.length ? a.sum / enrichedFrames.length : 0,
+      validCount: a.validCount,
+      p50All: median(a.vals),
+      avgAll: a.validCount ? a.sum / a.validCount : 0,
       p90All: percentile(a.vals, 90) || 0,
       maxAll: a.max,
       shareAll: totalStageSumAll > 0 ? (a.sum / totalStageSumAll) * 100 : 0,
-      avgJank: jankFramesList.length ? j.sum / jankFramesList.length : 0,
+      p50Jank: median(j.vals),
+      avgJank: j.validCount ? j.sum / j.validCount : 0,
       maxJank: j.max,
       shareJank: totalStageSumJank > 0 ? (j.sum / totalStageSumJank) * 100 : 0
     };
   });
   const stageByKey = {} as Record<GfxStageKey, GfxStageBreakdownItem>;
-  for (const sb of stageBreakdown) stageByKey[sb.key] = sb;
+  for (const sb of stageBreakdown) {
+    if (sb.key !== 'inputWait') stageByKey[sb.key] = sb;
+  }
 
-  // 3) 健康度评级
-  const effJankPct = proc.jankyPct != null ? proc.jankyPct : frameSummary.jankPct != null ? frameSummary.jankPct : 0;
+  // 前置输入等待（OldestInputEvent -> HandleInputStart，仅含触摸事件的帧有效，不重复计入渲染总耗时）
+  const inputWaitVals = enrichedFrames
+    .map((f) => f.inputQueueDelayMs)
+    .filter((v): v is number => v != null)
+    .sort((a, b) => a - b);
+  const inputWaitJankVals = jankFramesList
+    .map((f) => f.inputQueueDelayMs)
+    .filter((v): v is number => v != null)
+    .sort((a, b) => a - b);
+  const inputWaitStat: GfxStageBreakdownItem | null =
+    inputWaitVals.length > 0
+      ? {
+          key: 'inputWait',
+          label: '输入等待（入队）',
+          short: 'InWait',
+          thread: 'PRE',
+          color: '#79c0ff',
+          excludedFromTotal: true,
+          validCount: inputWaitVals.length,
+          p50All: median(inputWaitVals),
+          avgAll: inputWaitVals.reduce((s, v) => s + v, 0) / inputWaitVals.length,
+          p90All: percentile(inputWaitVals, 90) || 0,
+          maxAll: inputWaitVals[inputWaitVals.length - 1],
+          shareAll: 0,
+          p50Jank: median(inputWaitJankVals),
+          avgJank: inputWaitJankVals.length
+            ? inputWaitJankVals.reduce((s, v) => s + v, 0) / inputWaitJankVals.length
+            : 0,
+          maxJank: inputWaitJankVals.length ? inputWaitJankVals[inputWaitJankVals.length - 1] : 0,
+          shareJank: 0
+        }
+      : null;
+
+  // 显示呈现延迟（DisplayPresentTime - IntendedVsync）：仅参考，明确不计入渲染总耗时
+  const dpVals = enrichedFrames
+    .map((f) => f.displayPresentDelayMs)
+    .filter((v): v is number => v != null)
+    .sort((a, b) => a - b);
+  const displayPresentSummary =
+    dpVals.length > 0
+      ? {
+          validCount: dpVals.length,
+          p50: median(dpVals),
+          p90: percentile(dpVals, 90) || 0,
+          max: dpVals[dpVals.length - 1]
+        }
+      : null;
+
+  // 3) 健康度评级（兼容 0 帧静默进程与 A12+ FrameDeadline 口径；当汇总为 0 但环形缓冲仍有逐帧数据时保持统计口径自洽）
+  const useFrameFallback = (proc.totalFrames == null || proc.totalFrames === 0) && frameSummary.count > 0;
+  const effTotal = useFrameFallback ? frameSummary.count : (proc.totalFrames != null ? proc.totalFrames : frameSummary.count);
+  const effJankCount = useFrameFallback ? frameSummary.jankCount : (proc.jankyFrames != null ? proc.jankyFrames : frameSummary.jankCount);
+  const effJankPct = useFrameFallback
+    ? (frameSummary.jankPct ?? 0)
+    : (proc.jankyPct != null ? proc.jankyPct : frameSummary.jankPct != null ? frameSummary.jankPct : 0);
   const effP50 = proc.percentiles.p50 != null ? proc.percentiles.p50 : frameSummary.p50;
   const effP90 = proc.percentiles.p90 != null ? proc.percentiles.p90 : frameSummary.p90;
   const effP95 = proc.percentiles.p95 != null ? proc.percentiles.p95 : frameSummary.p95;
   const effP99 = proc.percentiles.p99 != null ? proc.percentiles.p99 : frameSummary.p99;
-  const effTotal = proc.totalFrames != null ? proc.totalFrames : frameSummary.count;
-  const effJankCount = proc.jankyFrames != null ? proc.jankyFrames : frameSummary.jankCount;
 
-  let verdict: GfxAnalysisResult['verdict'] = {
-    level: 'ok',
-    label: '🟢 渲染流畅',
-    desc: '帧耗时整体控制在预算以内，未发现显著持续掉帧。'
-  };
-  if (effJankPct >= 15 || (effP90 != null && effP90 > budgetMs * 1.5) || (effP95 != null && effP95 > budgetMs * 2.5)) {
-    verdict = {
-      level: 'bad',
-      label: '🔴 严重卡顿 / 掉帧',
-      desc: `卡顿帧占比高或 P90/P95 远超单帧预算（${budgetMs.toFixed(2)}ms），用户会明显感知掉帧卡顿。`
-    };
-  } else if (effJankPct >= 5 || (effP90 != null && effP90 > budgetMs) || (effP95 != null && effP95 > budgetMs * 1.5)) {
-    verdict = {
-      level: 'warn',
-      label: '🟠 存在明显卡顿',
-      desc: `部分交互场景超出 ${budgetMs.toFixed(2)}ms 预算，建议结合下方主瓶颈结论优先排查。`
-    };
-  } else if (effP99 != null && effP99 > budgetMs * 2) {
-    verdict = {
-      level: 'warn',
-      label: '🟡 偶发长尾尖刺',
-      desc: `日常帧较流畅，但 P99 长尾尖刺（${effP99.toFixed(1)}ms）超过 2× 预算，常见于页面切换/GC/大图首次加载。`
-    };
+  const isIdleZero = effTotal === 0 && enrichedFrames.length === 0;
+  let verdict: GfxAnalysisResult['verdict'] = isIdleZero
+    ? {
+        level: 'ok',
+        label: '⚪ 无渲染帧（静默/后台）',
+        desc: '当前统计周期内渲染 0 帧（已过滤 AOSP 4950ms 空桶哨兵值）。'
+      }
+    : {
+        level: 'ok',
+        label: '🟢 渲染流畅',
+        desc: '帧耗时整体控制在预算以内，未发现显著持续掉帧。'
+      };
+
+  const hasAuthoritativeLowJank = proc.jankyPct != null && proc.totalFrames != null && proc.totalFrames >= 20 && proc.jankyPct < 5;
+  if (!isIdleZero) {
+    if (
+      !hasAuthoritativeLowJank &&
+      (effJankPct >= 15 || (effP90 != null && effP90 > effectiveBudgetMs * 1.5) || (effP95 != null && effP95 > effectiveBudgetMs * 2.5))
+    ) {
+      verdict = {
+        level: 'bad',
+        label: '🔴 严重卡顿 / 掉帧',
+        desc: `卡顿帧占比高或 P90/P95 远超预算（${effectiveBudgetMs.toFixed(2)}ms），用户会明显感知掉帧卡顿。`
+      };
+    } else if (
+      effJankPct >= 5 ||
+      (!hasAuthoritativeLowJank && effP90 != null && effP90 > effectiveBudgetMs) ||
+      (!hasAuthoritativeLowJank && effP95 != null && effP95 > effectiveBudgetMs * 1.5)
+    ) {
+      verdict = {
+        level: 'warn',
+        label: '🟠 存在明显卡顿',
+        desc: `部分交互场景超出 ${effectiveBudgetMs.toFixed(2)}ms 预算，建议结合下方主瓶颈结论优先排查。`
+      };
+    } else if (effP99 != null && effP99 > effectiveBudgetMs * 2) {
+      verdict = {
+        level: 'warn',
+        label: '🟡 偶发长尾尖刺',
+        desc: `整体卡顿率较低（${effJankPct.toFixed(1)}%），但 P99 长尾尖刺（${effP99.toFixed(1)}ms）超过 2× 预算，常见于页面切换/GC/大图首次加载。`
+      };
+    }
   }
 
   // 4) D1–D10 根因诊断引擎
@@ -430,12 +529,19 @@ export function analyzeGfxInfo(proc: GfxProcessData, hzMode: GfxHzMode = 'auto')
 
   const gpuP90 = proc.gpuPercentiles.p90 != null ? proc.gpuPercentiles.p90 : frameSummary.gpuP90;
   const gpuP95 = proc.gpuPercentiles.p95;
+  const gpuWaitSt = stageByKey.gpuWait;
   if (
     (gpuP90 != null && gpuP90 > budgetMs * 0.85) ||
     (gpuP95 != null && gpuP95 > budgetMs * 1.1) ||
-    (frameSummary.gpuMax != null && frameSummary.gpuMax > budgetMs * 1.6)
+    (frameSummary.gpuMax != null && frameSummary.gpuMax > effectiveBudgetMs * 1.6) ||
+    (frameMode === 'framestats' && gpuWaitSt.validCount > 0 && (gpuWaitSt.maxJank > effectiveBudgetMs * 0.5 || gpuWaitSt.shareJank >= 25))
   ) {
-    const sev = (gpuP90 != null && gpuP90 > budgetMs * 1.2) || (gpuP95 != null && gpuP95 > budgetMs * 1.6) ? 'critical' : 'warn';
+    const sev =
+      (gpuP90 != null && gpuP90 > effectiveBudgetMs * 1.2) ||
+      (gpuP95 != null && gpuP95 > effectiveBudgetMs * 1.6) ||
+      gpuWaitSt.maxJank > effectiveBudgetMs
+        ? 'critical'
+        : 'warn';
     const ev: string[] = [];
     if (proc.gpuPercentiles.p90 != null) {
       ev.push(
@@ -444,14 +550,18 @@ export function analyzeGfxInfo(proc: GfxProcessData, hzMode: GfxHzMode = 'auto')
           (proc.gpuPercentiles.p99 != null ? ` / P99 = ${proc.gpuPercentiles.p99}ms` : '')
       );
     }
-    if (frameSummary.gpuMax != null) ev.push(`逐帧 GpuCompleted 耗时峰值 ${frameSummary.gpuMax.toFixed(1)}ms`);
+    if (gpuWaitSt.validCount > 0 && gpuWaitSt.maxJank > 0) {
+      ev.push(`Swap 后 GPU 执行等待均值 ${gpuWaitSt.avgJank.toFixed(2)}ms / 峰值 ${gpuWaitSt.maxJank.toFixed(2)}ms（占卡顿帧 ${gpuWaitSt.shareJank.toFixed(0)}%）`);
+    } else if (frameSummary.gpuMax != null) {
+      ev.push(`逐帧 GpuCompleted 耗时峰值 ${frameSummary.gpuMax.toFixed(1)}ms`);
+    }
     findings.push({
       id: 'D9',
       severity: sev,
       score: sev === 'critical' ? 89 : 71,
-      stageKey: 'issueCmd',
+      stageKey: gpuWaitSt.validCount > 0 ? 'gpuWait' : 'issueCmd',
       title: 'D9 · GPU 渲染耗时逼近或超出帧预算',
-      metric: gpuP90 != null ? `GPU P90 ${gpuP90.toFixed(1)}ms` : `GPU 峰值 ${(frameSummary.gpuMax ?? 0).toFixed(1)}ms`,
+      metric: gpuP90 != null ? `GPU P90 ${gpuP90.toFixed(1)}ms` : `GPU 等待峰值 ${gpuWaitSt.maxJank.toFixed(1)}ms`,
       evidence: ev.join('；'),
       causes: 'GPU 填充率或片元着色器负载过高（多层半透明叠加、全屏高斯模糊、高分屏 Overdraw）或设备发热导致 GPU 降频。',
       advice: '降低 Overdraw 与透明图层叠加；检查 GPU 显存与纹理尺寸；在真机观察 GPU 频率是否被温控限频。'
@@ -511,17 +621,31 @@ export function analyzeGfxInfo(proc: GfxProcessData, hzMode: GfxHzMode = 'auto')
   }
 
   if (!findings.length) {
-    findings.push({
-      id: 'OK',
-      severity: 'ok',
-      score: 0,
-      stageKey: null,
-      title: '未检测到明显渲染瓶颈',
-      metric: `Janky ${effJankPct.toFixed(1)}%`,
-      evidence: `共 ${effTotal || 0} 帧，卡顿 ${effJankCount || 0} 帧（${effJankPct.toFixed(1)}%），对比预算 ${budgetMs.toFixed(2)}ms（${hzLabel}）整体健康。`,
-      causes: '各渲染管线阶段耗时均衡，未超出告警阈值。',
-      advice: '若怀疑特定交互场景（如快速滑动/页面跳转）仍有偶发掉帧，可在操作后立即抓取 framestats 复核单帧尖刺。'
-    });
+    findings.push(
+      isIdleZero
+        ? {
+            id: 'OK',
+            severity: 'ok',
+            score: 0,
+            stageKey: null,
+            title: '统计周期内无渲染帧（静默/后台进程）',
+            metric: '0 帧',
+            evidence: 'Total frames rendered = 0，已自动屏蔽 AOSP 空桶哨兵值（4950ms）。',
+            causes: '该进程近期未触发界面绘制。',
+            advice: '若需排查该应用卡顿，请先在前台操作滑动/切换界面后再重新抓取。'
+          }
+        : {
+            id: 'OK',
+            severity: 'ok',
+            score: 0,
+            stageKey: null,
+            title: '未检测到明显渲染瓶颈',
+            metric: `Janky ${effJankPct.toFixed(1)}%`,
+            evidence: `共 ${effTotal || 0} 帧，卡顿 ${effJankCount || 0} 帧（${effJankPct.toFixed(1)}%），对比预算 ${effectiveBudgetMs.toFixed(2)}ms（${hzLabel}）整体健康。`,
+            causes: '各渲染管线阶段耗时均衡，未超出告警阈值。',
+            advice: '若怀疑特定交互场景（如快速滑动/页面跳转）仍有偶发掉帧，可在操作后立即抓取 framestats 复核单帧尖刺。'
+          }
+    );
   }
 
   findings.sort((a, b) => b.score - a.score);
@@ -529,6 +653,7 @@ export function analyzeGfxInfo(proc: GfxProcessData, hzMode: GfxHzMode = 'auto')
   return {
     frameMode,
     budgetMs,
+    deadlineBudgetMs: detectedDeadlineMs,
     hzLabel,
     hzSource,
     verdict,
@@ -544,6 +669,46 @@ export function analyzeGfxInfo(proc: GfxProcessData, hzMode: GfxHzMode = 'auto')
     severeFrames: severeFramesList,
     frameSummary,
     stageBreakdown,
+    inputWaitStat,
+    displayPresentSummary,
     findings
   };
+}
+
+/**
+ * 全进程对比表摘要生成（用于全系统 dumpsys gfxinfo 多进程横评 + 下钻）
+ */
+export function summarizeProcessesForComparison(
+  processes: GfxProcessData[],
+  hzMode: GfxHzMode = 'auto'
+): GfxProcessRowSummary[] {
+  return processes.map((proc, idx) => {
+    const a = analyzeGfxInfo(proc, hzMode);
+    const primary = a.findings[0];
+    let topCauseTag = '流畅';
+    if (primary && primary.id !== 'OK') {
+      topCauseTag = primary.title.replace(/^D\d+(?:-[A-Z]+)?\s*·\s*/, '').split('（')[0];
+    }
+    return {
+      idx,
+      pid: proc.pid,
+      processName: proc.processName,
+      verdictLevel: a.verdict.level,
+      verdictLabel: a.verdict.label,
+      totalFrames: a.effTotal ?? 0,
+      jankyFrames: a.effJankCount ?? 0,
+      jankyPct: a.effJankPct,
+      p50: a.effP50,
+      p90: a.effP90,
+      p95: a.effP95,
+      p99: a.effP99,
+      gpuP90: proc.gpuPercentiles.p90 ?? a.frameSummary.gpuP90,
+      framestatsCount: proc.frames.length,
+      profile4Count: proc.profileRows.length,
+      attachedViews: proc.views.attachedViews,
+      gpuMemMb: proc.gpuMemory.totalMb,
+      pipeline: proc.pipeline,
+      topCauseTag
+    };
+  });
 }

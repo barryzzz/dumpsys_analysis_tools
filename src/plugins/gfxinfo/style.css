@@ -110,3 +110,40 @@
 .gfx-wf-bar{position:absolute;top:0;bottom:0;border-radius:3px;min-width:2px}
 .gfx-wf-ms{width:62px;flex-shrink:0;text-align:right;font-family:var(--mono);color:var(--text-primary)}
 .type-badge.gfx{background:rgba(57,208,214,.14);border-color:rgba(57,208,214,.45);color:var(--accent-teal)}
+/* 全进程对比模式 + 阶段中位耗时图/表 */
+.gfx-mode-switch{display:inline-flex;gap:4px}
+.gfx-proc-search{
+  padding:4px 9px;border-radius:5px;border:1px solid var(--border-light);
+  background:var(--bg-primary);color:var(--text-primary);font-size:12px;width:210px;
+}
+.gfx-proc-search:focus{outline:none;border-color:var(--accent-blue)}
+.gfx-drill-btn{
+  padding:2px 8px;border-radius:4px;border:1px solid rgba(88,166,255,.45);
+  background:rgba(88,166,255,.12);color:var(--accent-blue);font-size:11.5px;cursor:pointer;
+}
+.gfx-drill-btn:hover{background:rgba(88,166,255,.24)}
+.gfx-back-btn{
+  padding:4px 10px;border-radius:6px;border:1px solid rgba(88,166,255,.5);
+  background:rgba(88,166,255,.12);color:var(--accent-blue);font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;
+}
+.gfx-back-btn:hover{background:rgba(88,166,255,.24)}
+.gfx-note-bar{
+  font-size:11.5px;color:var(--text-secondary);background:var(--bg-tertiary);
+  border:1px solid var(--border);border-radius:6px;padding:7px 10px;margin-bottom:10px;line-height:1.5;
+}
+.gfx-note-bar b{color:var(--text-primary)}
+.gfx-median-bars{display:flex;flex-direction:column;gap:5px;margin-bottom:12px}
+.gfx-med-row{
+  display:flex;align-items:center;gap:8px;padding:4px 6px;border-radius:5px;
+  cursor:pointer;font-size:12px;transition:background .12s;
+}
+.gfx-med-row:hover{background:var(--bg-hover)}
+.gfx-med-lbl{width:130px;flex-shrink:0;color:var(--text-primary);display:flex;align-items:center;gap:6px}
+.gfx-med-track{flex:1;height:14px;border-radius:4px;background:var(--bg-tertiary);position:relative;overflow:hidden}
+.gfx-med-p90{position:absolute;top:0;bottom:0;left:0;border-radius:4px;opacity:.28}
+.gfx-med-p50{position:absolute;top:0;bottom:0;left:0;border-radius:4px}
+.gfx-med-val{width:175px;flex-shrink:0;text-align:right;font-family:var(--mono);font-size:11.5px;color:var(--text-secondary)}
+.gfx-med-val b{color:var(--text-primary)}
+.gfx-thread-tag{font-size:10px;padding:1px 5px;border-radius:4px;font-family:var(--mono);background:var(--bg-tertiary);color:var(--text-secondary);border:1px solid var(--border)}
+.gfx-thread-tag.pre{color:var(--accent-blue);border-color:rgba(88,166,255,.4)}
+.gfx-excl-tag{font-size:10.5px;color:var(--text-muted);margin-left:4px}

@@ -1,5 +1,5 @@
 import type { PluginHostContext } from '../../core/types';
-import { analyzeGfxInfo } from './analyzer';
+import { analyzeGfxInfo, summarizeProcessesForComparison } from './analyzer';
 import { GFX_COUNTER_DOCS, GFX_STAGE_MAP, GFX_STAGES } from './parser';
 import type {
   GfxAnalysisResult,
@@ -12,9 +12,12 @@ import type {
   GfxHistogramBucket,
   GfxHzMode,
   GfxInfoModel,
+  GfxProcSort,
   GfxProcessData,
+  GfxProcessRowSummary,
   GfxStageBreakdownItem,
-  GfxStageKey
+  GfxStageKey,
+  GfxViewMode
 } from './types';
 
 function fmtMs(v: number | null, digits = 2): string {
@@ -167,6 +170,9 @@ function buildProportionBar(stageBreakdown: GfxStageBreakdownItem[], mode: 'all'
 }
 
 export class GfxViewController {
+  viewMode: GfxViewMode = 'detail';
+  procSort: GfxProcSort = 'jankPct';
+  procQuery = '';
   selectedProcIdx = 0;
   hzMode: GfxHzMode = 'auto';
   frameFilter: GfxFrameFilter = 'all';
@@ -176,7 +182,10 @@ export class GfxViewController {
   lastProc: GfxProcessData | null = null;
   lastAnalysis: GfxAnalysisResult | null = null;
 
-  reset(): void {
+  reset(defaultViewMode: GfxViewMode = 'detail'): void {
+    this.viewMode = defaultViewMode;
+    this.procSort = 'jankPct';
+    this.procQuery = '';
     this.selectedProcIdx = 0;
     this.hzMode = 'auto';
     this.frameFilter = 'all';
@@ -190,6 +199,7 @@ export class GfxViewController {
   renderToolbar(toolbarEl: HTMLElement, model: GfxInfoModel, ctx: PluginHostContext): void {
     const esc = ctx.escHtml;
     const multiProc = model.processes.length > 1;
+    if (!multiProc) this.viewMode = 'detail';
     const procOptions = model.processes
       .map((p, i) => {
         const jStr = p.jankyPct != null ? ` · jank ${p.jankyPct.toFixed(1)}%` : '';
@@ -199,8 +209,14 @@ export class GfxViewController {
       .join('');
 
     toolbarEl.innerHTML =
-      `<span class="it-title">📊 GfxInfo 渲染耗时分析</span>` +
+      `<span class="it-title">📊 GfxInfo / 渲染性能</span>` +
       (multiProc
+        ? `<span class="gfx-mode-switch">` +
+          `<button type="button" class="gfx-tab-btn${this.viewMode === 'overview' ? ' active' : ''}" data-gfx-mode="overview">🌐 全进程对比 (${model.processes.length})</button>` +
+          `<button type="button" class="gfx-tab-btn${this.viewMode === 'detail' ? ' active' : ''}" data-gfx-mode="detail">📦 单进程详诊</button>` +
+          `</span>`
+        : '') +
+      (multiProc && this.viewMode === 'detail'
         ? `<span class="plg-lbl">进程：<select class="plg-sel" data-gfx-proc="1">${procOptions}</select></span>`
         : '') +
       `<span class="plg-lbl">刷新率预算：<select class="plg-sel" data-gfx-hz="1">` +
@@ -210,15 +226,23 @@ export class GfxViewController {
       `<option value="120"${this.hzMode === '120' ? ' selected' : ''}>120 Hz（8.33 ms）</option>` +
       `<option value="144"${this.hzMode === '144' ? ' selected' : ''}>144 Hz（6.94 ms）</option>` +
       `</select></span>` +
-      `<span class="plg-lbl">帧筛选：<select class="plg-sel" data-gfx-filter="1">` +
-      `<option value="all"${this.frameFilter === 'all' ? ' selected' : ''}>全部帧</option>` +
-      `<option value="jank"${this.frameFilter === 'jank' ? ' selected' : ''}>仅卡顿帧 (&gt;预算)</option>` +
-      `<option value="severe"${this.frameFilter === 'severe' ? ' selected' : ''}>严重卡顿 (&gt;2×预算)</option>` +
-      `</select></span>` +
+      (this.viewMode === 'detail'
+        ? `<span class="plg-lbl">帧筛选：<select class="plg-sel" data-gfx-filter="1">` +
+          `<option value="all"${this.frameFilter === 'all' ? ' selected' : ''}>全部帧</option>` +
+          `<option value="jank"${this.frameFilter === 'jank' ? ' selected' : ''}>仅卡顿帧 (&gt;预算)</option>` +
+          `<option value="severe"${this.frameFilter === 'severe' ? ' selected' : ''}>严重卡顿 (&gt;2×预算)</option>` +
+          `</select></span>`
+        : '') +
       `<span class="spacer" style="flex:1"></span>` +
       `<button class="btn small" type="button" data-gfx-export="1" title="导出包含耗时拆解与根因诊断结论的 JSON 报告">⬇ 导出报告</button>` +
       `<button class="btn small" type="button" data-gfx-reinput="1">✎ 重新输入</button>`;
 
+    toolbarEl.querySelectorAll<HTMLElement>('[data-gfx-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.viewMode = (btn.getAttribute('data-gfx-mode') || 'detail') as GfxViewMode;
+        ctx.requestRerender();
+      });
+    });
     toolbarEl.querySelector('[data-gfx-proc]')?.addEventListener('change', (e) => {
       this.selectedProcIdx = (e.target as HTMLSelectElement).selectedIndex;
       this.selectedFrameIdx = -1;
@@ -236,9 +260,221 @@ export class GfxViewController {
     toolbarEl.querySelector('[data-gfx-reinput]')?.addEventListener('click', () => ctx.toggleInputPanel());
   }
 
+  private renderOverview(el: HTMLElement, model: GfxInfoModel, ctx: PluginHostContext): void {
+    const esc = ctx.escHtml;
+    const escAttr = ctx.escAttr;
+    const rows = summarizeProcessesForComparison(model.processes, this.hzMode);
+    const totalFramesAll = rows.reduce((a, r) => a + r.totalFrames, 0);
+    const totalJankAll = rows.reduce((a, r) => a + r.jankyFrames, 0);
+    const badProcs = rows.filter((r) => r.verdictLevel !== 'ok');
+    const worstProc = [...rows].sort((a, b) => b.jankyPct - a.jankyPct || b.jankyFrames - a.jankyFrames)[0];
+    const maxGpuProc = [...rows].filter((r) => r.gpuMemMb != null).sort((a, b) => (b.gpuMemMb ?? 0) - (a.gpuMemMb ?? 0))[0];
+
+    const q = this.procQuery.trim().toLowerCase();
+    const filtered = rows.filter((r) => {
+      if (!q) return true;
+      return r.processName.toLowerCase().includes(q) || (r.pid != null && String(r.pid).includes(q));
+    });
+    const sorted = [...filtered].sort((a, b) => {
+      switch (this.procSort) {
+        case 'jankyFrames': return b.jankyFrames - a.jankyFrames || b.jankyPct - a.jankyPct;
+        case 'p90': return (b.p90 ?? -1) - (a.p90 ?? -1);
+        case 'p99': return (b.p99 ?? -1) - (a.p99 ?? -1);
+        case 'totalFrames': return b.totalFrames - a.totalFrames;
+        case 'gpuMem': return (b.gpuMemMb ?? -1) - (a.gpuMemMb ?? -1);
+        case 'views': return (b.attachedViews ?? -1) - (a.attachedViews ?? -1);
+        case 'name': return a.processName.localeCompare(b.processName);
+        case 'jankPct':
+        default:
+          return b.jankyPct - a.jankyPct || b.jankyFrames - a.jankyFrames;
+      }
+    });
+
+    const overallLevel = badProcs.some((r) => r.verdictLevel === 'bad') ? 'bad' : badProcs.length ? 'warn' : 'ok';
+    let html = '';
+    html += `<div class="gfx-banner ${overallLevel}">`;
+    html += `<span class="gfx-verdict-badge ${overallLevel}">🌐 全进程渲染总览（${rows.length} 进程）</span>`;
+    html += '<div class="gfx-banner-meta">';
+    html += `<div class="gfx-banner-title">共检测到 ${rows.length} 个进程，其中 <b>${badProcs.length}</b> 个存在卡顿/掉帧风险</div>`;
+    html += `<div class="gfx-banner-sub">点击下方任意进程行（或「下钻详情」）进入单进程帧统计、双直方图、分阶段耗时表与 D1–D10 根因诊断</div>`;
+    html += '</div></div>';
+
+    html += '<div class="gfx-kpi-grid">';
+    html += `<div class="gfx-kpi"><div class="gfx-kpi-k"><span>解析进程数 / 告警进程</span></div><div class="gfx-kpi-v ${badProcs.length ? 'warn' : 'ok'}">${badProcs.length} / ${rows.length}</div><div class="gfx-kpi-sub">含卡顿或长尾告警进程</div></div>`;
+    html += `<div class="gfx-kpi"><div class="gfx-kpi-k"><span>全系统汇总帧 / 卡顿帧</span></div><div class="gfx-kpi-v">${totalFramesAll}</div><div class="gfx-kpi-sub">卡顿 ${totalJankAll} 帧（${totalFramesAll ? ((totalJankAll / totalFramesAll) * 100).toFixed(1) : '0.0'}%）</div></div>`;
+    html += `<div class="gfx-kpi"><div class="gfx-kpi-k"><span>卡顿率最高进程</span></div><div class="gfx-kpi-v ${worstProc && worstProc.jankyPct >= 15 ? 'bad' : worstProc && worstProc.jankyPct >= 5 ? 'warn' : 'ok'}">${worstProc ? `${worstProc.jankyPct.toFixed(1)}%` : '—'}</div><div class="gfx-kpi-sub">${esc(worstProc ? worstProc.processName : '—')}</div></div>`;
+    html += `<div class="gfx-kpi"><div class="gfx-kpi-k"><span>GPU 显存最高进程</span></div><div class="gfx-kpi-v">${maxGpuProc && maxGpuProc.gpuMemMb != null ? `${maxGpuProc.gpuMemMb.toFixed(1)} MB` : '—'}</div><div class="gfx-kpi-sub">${esc(maxGpuProc ? maxGpuProc.processName : '无显存段')}</div></div>`;
+    html += '</div>';
+
+    const sortTabs: Array<{ id: GfxProcSort; label: string }> = [
+      { id: 'jankPct', label: '按卡顿率' },
+      { id: 'jankyFrames', label: '按卡顿帧' },
+      { id: 'p90', label: '按 P90' },
+      { id: 'p99', label: '按 P99' },
+      { id: 'totalFrames', label: '按总帧数' },
+      { id: 'gpuMem', label: '按 GPU 显存' },
+      { id: 'views', label: '按 Views' },
+      { id: 'name', label: '按名称' }
+    ];
+    html += '<div class="gfx-card">';
+    html += `<div class="gfx-card-head"><h3>📋 全进程渲染性能对比表（显示 ${sorted.length} / ${rows.length}）</h3>`;
+    html += '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">';
+    html += `<input type="text" class="gfx-proc-search" data-proc-search="1" placeholder="筛选包名 / 进程名 / PID..." value="${escAttr(this.procQuery)}" />`;
+    html += '<div class="gfx-tab-group">';
+    for (const t of sortTabs) {
+      html += `<button type="button" class="gfx-tab-btn${this.procSort === t.id ? ' active' : ''}" data-proc-sort="${t.id}">${t.label}</button>`;
+    }
+    html += '</div></div></div>';
+
+    html += '<div class="gfx-table-wrap" style="max-height:520px"><table class="gfx-table"><thead><tr>' +
+      '<th>进程名 / PID</th><th>评级</th><th class="gfx-num">总帧数</th><th class="gfx-num">卡顿帧 (%)</th>' +
+      '<th class="gfx-num">P50</th><th class="gfx-num">P90</th><th class="gfx-num">P99</th><th class="gfx-num">GPU P90</th>' +
+      '<th class="gfx-num">Views</th><th class="gfx-num">GPU 显存</th><th>初判主因</th><th>明细能力</th><th>操作</th>' +
+      '</tr></thead><tbody>';
+    for (const r of sorted) {
+      const rowCls = r.verdictLevel === 'bad' ? 'severe' : r.verdictLevel === 'warn' ? 'jank' : '';
+      const cap = r.framestatsCount ? `framestats(${r.framestatsCount})` : r.profile4Count ? `Profile4(${r.profile4Count})` : '仅汇总';
+      html += `<tr class="${rowCls}" data-drill-proc="${r.idx}">`;
+      html += `<td><b>${esc(r.processName)}</b>${r.pid != null ? ` <span class="kv-hash">pid ${r.pid}</span>` : ''}</td>`;
+      html += `<td><span class="gfx-sev ${r.verdictLevel === 'bad' ? 'critical' : r.verdictLevel}">${esc(r.verdictLabel.replace(/^[🟢🟡🟠🔴]\s*/, ''))}</span></td>`;
+      html += `<td class="gfx-num">${r.totalFrames}</td>`;
+      html += `<td class="gfx-num ${r.jankyPct >= 15 ? 'bad' : r.jankyPct >= 5 ? 'warn' : 'ok'}">${r.jankyFrames} (${r.jankyPct.toFixed(1)}%)</td>`;
+      html += `<td class="gfx-num">${fmtMs(r.p50, 0)}</td>`;
+      html += `<td class="gfx-num ${r.p90 != null && r.p90 > 25 ? 'bad' : r.p90 != null && r.p90 > 16.7 ? 'warn' : ''}">${fmtMs(r.p90, 0)}</td>`;
+      html += `<td class="gfx-num ${r.p99 != null && r.p99 > 34 ? 'bad' : r.p99 != null && r.p99 > 20 ? 'warn' : ''}">${fmtMs(r.p99, 0)}</td>`;
+      html += `<td class="gfx-num">${fmtMs(r.gpuP90, 0)}</td>`;
+      html += `<td class="gfx-num">${r.attachedViews != null ? r.attachedViews : '—'}</td>`;
+      html += `<td class="gfx-num">${r.gpuMemMb != null ? `${r.gpuMemMb.toFixed(1)} MB` : '—'}</td>`;
+      html += `<td class="gfx-cause-tag">${esc(r.topCauseTag)}</td>`;
+      html += `<td><span class="gfx-cap${r.framestatsCount || r.profile4Count ? ' on' : ''}">${esc(cap)}</span></td>`;
+      html += `<td><button type="button" class="gfx-drill-btn" data-drill-proc="${r.idx}">下钻 →</button></td>`;
+      html += '</tr>';
+    }
+    html += '</tbody></table></div></div>';
+
+    el.innerHTML = html;
+
+    // 绑定事件：搜索、排序、行点击下钻
+    const searchEl = el.querySelector<HTMLInputElement>('[data-proc-search]');
+    searchEl?.addEventListener('input', () => {
+      this.procQuery = searchEl.value;
+      const pos = searchEl.selectionStart ?? this.procQuery.length;
+      ctx.requestRerender();
+      const nextInput = el.querySelector<HTMLInputElement>('[data-proc-search]');
+      if (nextInput) {
+        nextInput.focus();
+        nextInput.setSelectionRange(pos, pos);
+      }
+    });
+    el.querySelectorAll<HTMLElement>('[data-proc-sort]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.procSort = (btn.getAttribute('data-proc-sort') || 'jankPct') as GfxProcSort;
+        ctx.requestRerender();
+      });
+    });
+    el.querySelectorAll<HTMLElement>('[data-drill-proc]').forEach((node) => {
+      node.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const idx = parseInt(node.getAttribute('data-drill-proc') || '0', 10);
+        this.selectedProcIdx = idx;
+        this.selectedFrameIdx = -1;
+        this.viewMode = 'detail';
+        ctx.requestRerender();
+      });
+    });
+
+    // 右侧详情栏显示全进程排查指引与 Top 告警进程速览
+    const topAlert = sorted.filter((r) => r.verdictLevel !== 'ok').slice(0, 6);
+    let dh = `<div class="ev-detail-head"><span class="type-badge gfx">全进程对比</span><span class="ev-ctx">${rows.length} 个进程</span></div>`;
+    dh += '<div class="doc-sec"><div class="doc-label">排查路径建议</div><div style="font-size:12.5px;color:var(--text-secondary);line-height:1.6">① 按「卡顿率 / P90 / GPU 显存」排序找出异常进程；<br>② 点击任意进程行下钻，查看该进程的 Jank 分类、双直方图与资源占用；<br>③ 若该进程未含 <code>framestats</code>，在顶部「目标包名」填入其包名并勾选「包含逐帧 framestats」重新抓取，即可定位到 8/9 阶段具体耗时。</div></div>';
+    if (topAlert.length) {
+      dh += `<div class="doc-sec"><div class="doc-label">重点关注进程（点击直接下钻）</div>`;
+      for (const r of topAlert) {
+        dh += `<div class="q-item" data-detail-drill="${r.idx}"><span class="q-type">${r.jankyPct.toFixed(1)}%</span><span class="q-sum"><b>${esc(r.processName)}</b> · P90 ${fmtMs(r.p90, 0)} · ${esc(r.topCauseTag)}</span><span class="q-age">下钻 →</span></div>`;
+      }
+      dh += '</div>';
+    }
+    const content = ctx.setDetails('全进程渲染对比', dh);
+    content?.querySelectorAll<HTMLElement>('[data-detail-drill]').forEach((node) => {
+      node.addEventListener('click', () => {
+        this.selectedProcIdx = parseInt(node.getAttribute('data-detail-drill') || '0', 10);
+        this.selectedFrameIdx = -1;
+        this.viewMode = 'detail';
+        ctx.requestRerender();
+      });
+    });
+  }
+
+  private renderStageStatsCard(analysis: GfxAnalysisResult, esc: (v: unknown) => string): string {
+    const rows: GfxStageBreakdownItem[] = [];
+    if (analysis.inputWaitStat) rows.push(analysis.inputWaitStat);
+    for (const s of analysis.stageBreakdown) {
+      if (s.validCount === 0) continue;
+      rows.push(s);
+    }
+    const maxScale = Math.max(
+      1,
+      ...rows.map((r) => Math.max(r.p50All, r.p90All))
+    );
+
+    let html = '<div class="gfx-card">';
+    html += `<div class="gfx-card-head"><h3>📊 Framestats 分阶段中位耗时与统计表（中位 P50 / P90 / 最大 / 有效帧）</h3><span class="gfx-card-sub">深色条 = 中位(P50)，浅色底条 = P90；点击阶段行查看 AOSP 断点公式</span></div>`;
+    html += '<div class="gfx-note-bar">';
+    html += '<b>断点口径：</b>输入等待(前置) → Vsync/调度 → 输入处理 → 动画 → 测量布局 → 绘制记录 → 同步等待/纹理上传 → 发命令 → 提交合成。';
+    html += '<b>DisplayPresentTime（显示呈现延迟）不计入渲染总耗时</b>';
+    if (analysis.displayPresentSummary) {
+      const dp = analysis.displayPresentSummary;
+      html += `（本样本 DisplayPresentTime 参考值：中位 <b>${dp.p50.toFixed(2)}ms</b> / P90 <b>${dp.p90.toFixed(2)}ms</b> / 最大 ${dp.max.toFixed(2)}ms，${dp.validCount} 有效帧，已排除）。`;
+    } else {
+      html += '。';
+    }
+    html += '</div>';
+
+    // 横向中位耗时条形图（带 P90 背景条）
+    html += '<div class="gfx-median-bars">';
+    for (const r of rows) {
+      const p50Pct = Math.min(100, (r.p50All / maxScale) * 100);
+      const p90Pct = Math.min(100, (r.p90All / maxScale) * 100);
+      const clickAttr = r.key === 'inputWait' ? '' : ` data-stage-key="${r.key}"`;
+      html += `<div class="gfx-med-row"${clickAttr}>`;
+      html += `<span class="gfx-med-lbl"><span class="gfx-lg-dot" style="background:${r.color}"></span>${esc(r.label)}</span>`;
+      html += `<div class="gfx-med-track"><div class="gfx-med-p90" style="width:${p90Pct.toFixed(1)}%;background:${r.color}"></div><div class="gfx-med-p50" style="width:${Math.max(r.p50All > 0 ? 1 : 0, p50Pct).toFixed(1)}%;background:${r.color}"></div></div>`;
+      html += `<span class="gfx-med-val">P50 <b>${r.p50All.toFixed(2)}ms</b> · P90 ${r.p90All.toFixed(2)}ms</span>`;
+      html += '</div>';
+    }
+    html += '</div>';
+
+    // 统计明细表（中位 / 均值 / P90 / 最大 / 有效帧 / 占比）
+    html += '<div class="gfx-table-wrap" style="max-height:320px"><table class="gfx-table"><thead><tr>' +
+      '<th>阶段</th><th>线程</th><th class="gfx-num">中位 (P50)</th><th class="gfx-num">均值</th>' +
+      '<th class="gfx-num">P90</th><th class="gfx-num">最大</th><th class="gfx-num">有效帧</th>' +
+      '<th class="gfx-num">全体占比</th><th class="gfx-num">卡顿帧占比</th></tr></thead><tbody>';
+    for (const r of rows) {
+      const clickAttr = r.key === 'inputWait' ? '' : ` data-stage-key="${r.key}"`;
+      const b = analysis.budgetMs;
+      html += `<tr${clickAttr}>`;
+      html += `<td><span class="gfx-lg-dot" style="display:inline-block;vertical-align:middle;margin-right:6px;background:${r.color}"></span><b>${esc(r.label)}</b>${r.excludedFromTotal ? '<span class="gfx-excl-tag">前置 · 不计入总耗时</span>' : ''}</td>`;
+      html += `<td><span class="gfx-thread-tag${r.thread === 'PRE' ? ' pre' : ''}">${r.thread}</span></td>`;
+      html += `<td class="gfx-num ${r.p50All > b * 0.5 ? 'warn' : ''}">${r.p50All.toFixed(2)}ms</td>`;
+      html += `<td class="gfx-num">${r.avgAll.toFixed(2)}ms</td>`;
+      html += `<td class="gfx-num ${r.p90All > b * 0.8 ? 'bad' : r.p90All > b * 0.4 ? 'warn' : ''}">${r.p90All.toFixed(2)}ms</td>`;
+      html += `<td class="gfx-num ${r.maxAll > b ? 'bad' : r.maxAll > b * 0.5 ? 'warn' : ''}">${r.maxAll.toFixed(2)}ms</td>`;
+      html += `<td class="gfx-num">${r.validCount} / ${analysis.frames.length}</td>`;
+      html += `<td class="gfx-num">${r.excludedFromTotal ? '—' : `${r.shareAll.toFixed(1)}%`}</td>`;
+      html += `<td class="gfx-num ${!r.excludedFromTotal && r.shareJank >= 25 ? 'warn' : ''}">${r.excludedFromTotal ? '—' : analysis.jankFrames.length ? `${r.shareJank.toFixed(1)}%` : '—'}</td>`;
+      html += '</tr>';
+    }
+    html += '</tbody></table></div></div>';
+    return html;
+  }
+
   render(el: HTMLElement, model: GfxInfoModel, ctx: PluginHostContext): void {
     if (!model.processes.length) {
       el.innerHTML = '<div class="input-empty">没有可显示的 GfxInfo 数据，请先解析 dumpsys gfxinfo 输出。</div>';
+      return;
+    }
+    if (model.processes.length > 1 && this.viewMode === 'overview') {
+      this.renderOverview(el, model, ctx);
       return;
     }
     if (this.selectedProcIdx < 0 || this.selectedProcIdx >= model.processes.length) this.selectedProcIdx = 0;
@@ -252,12 +488,15 @@ export class GfxViewController {
     const b = analysis.budgetMs;
     let html = '';
 
-    // 1) 健康总览横幅
+    // 1) 健康总览横幅（多进程下钻时附带返回总览按钮）
     html += `<div class="gfx-banner ${analysis.verdict.level}">`;
+    if (model.processes.length > 1) {
+      html += `<button type="button" class="gfx-back-btn" data-gfx-back="1">← 返回全进程对比 (${model.processes.length})</button>`;
+    }
     html += `<span class="gfx-verdict-badge ${analysis.verdict.level}">${esc(analysis.verdict.label)}</span>`;
     html += '<div class="gfx-banner-meta">';
     html += `<div class="gfx-banner-title">${esc(proc.processName)}${proc.pid != null ? ` <span class="kv-hash">pid ${proc.pid}</span>` : ''}${proc.pipeline ? ` <span class="kv-tag">${esc(proc.pipeline)}</span>` : ''}</div>`;
-    html += `<div class="gfx-banner-sub">${esc(analysis.verdict.desc)} · 当前单帧预算 <b>${b.toFixed(2)}ms</b>（${esc(analysis.hzLabel)}，${esc(analysis.hzSource)}）</div>`;
+    html += `<div class="gfx-banner-sub">${esc(analysis.verdict.desc)} · 刷新周期 <b>${b.toFixed(2)}ms</b>（${esc(analysis.hzLabel)}，${esc(analysis.hzSource)}）${analysis.deadlineBudgetMs != null && Math.abs(analysis.deadlineBudgetMs - b) > 0.5 ? ` · FrameDeadline 中位预算 <b>${analysis.deadlineBudgetMs.toFixed(2)}ms</b>` : ''}</div>`;
     html += '</div><div class="gfx-cap-tags">';
     html += `<span class="gfx-cap${proc.totalFrames != null ? ' on' : ''}">汇总统计</span>`;
     html += `<span class="gfx-cap${proc.frames.length ? ' on' : ''}">framestats (${proc.frames.length})</span>`;
@@ -317,8 +556,13 @@ export class GfxViewController {
           if (val == null) continue;
           const doc = GFX_COUNTER_DOCS[k];
           const wPct = maxC > 0 ? Math.min(100, (val / maxC) * 100) : 0;
-          const jShare = analysis.effJankCount ? `${((val / jBase) * 100).toFixed(0)}%` : '';
-          html += `<div class="gfx-jank-bar-row" data-counter-key="${k}"><span class="gfx-jank-name">${esc(doc.zh.split(' (')[0])}</span><div class="gfx-jank-track"><div class="gfx-jank-fill" style="width:${wPct.toFixed(1)}%;background:${doc.color}"></div></div><span class="gfx-jank-val">${val} 帧${jShare ? ` (${jShare})` : ''}</span></div>`;
+          let shareLabel = '';
+          if (val > jBase && analysis.effTotal && analysis.effTotal > 0) {
+            shareLabel = ` (占总帧 ${Math.min(100, (val / analysis.effTotal) * 100).toFixed(0)}%)`;
+          } else if (analysis.effJankCount) {
+            shareLabel = ` (${((val / jBase) * 100).toFixed(0)}%)`;
+          }
+          html += `<div class="gfx-jank-bar-row" data-counter-key="${k}"><span class="gfx-jank-name">${esc(doc.zh.split(' (')[0])}</span><div class="gfx-jank-track"><div class="gfx-jank-fill" style="width:${wPct.toFixed(1)}%;background:${doc.color}"></div></div><span class="gfx-jank-val">${val} 帧${shareLabel}</span></div>`;
         }
         if (proc.counters.frameDeadlineMissedLegacy != null) {
           html += `<div class="kv-v muted" style="font-size:11.5px;margin-top:6px">Frame deadline missed (legacy): ${proc.counters.frameDeadlineMissedLegacy}</div>`;
@@ -338,8 +582,10 @@ export class GfxViewController {
       html += '</div></div>';
     }
 
-    // 5) 逐帧管线耗时拆解与慢帧明细表
+    // 5) 分阶段中位耗时直方图与统计表 + 逐帧管线耗时拆解与慢帧明细表
     if (analysis.frames.length > 0) {
+      html += this.renderStageStatsCard(analysis, esc);
+
       const filteredFrames = analysis.frames.filter((f) =>
         this.frameFilter === 'jank' ? f.isJank : this.frameFilter === 'severe' ? f.isSevere : true
       );
@@ -352,7 +598,7 @@ export class GfxViewController {
       html += '<div class="gfx-stage-legend">';
       for (const s of GFX_STAGES) {
         const sb = analysis.stageBreakdown.find((x) => x.key === s.key);
-        if (analysis.frameMode === 'profile4' && sb && sb.maxAll === 0) continue;
+        if (sb && sb.validCount === 0) continue;
         html += `<span class="gfx-lg-item" data-stage-key="${s.key}" title="${escAttr(`点击查看「${s.label}」定义与排查要点`)}"><span class="gfx-lg-dot" style="background:${s.color}"></span>${esc(s.label)}${sb && sb.avgJank > 0 ? ` <b>${sb.avgJank.toFixed(1)}ms</b>` : ''}</span>`;
       }
       html += '</div><div class="gfx-stage-summary">';
@@ -426,6 +672,10 @@ export class GfxViewController {
     el.innerHTML = html;
 
     // 绑定所有事件监听（零内联 onclick）
+    el.querySelector('[data-gfx-back]')?.addEventListener('click', () => {
+      this.viewMode = 'overview';
+      ctx.requestRerender();
+    });
     el.querySelectorAll<HTMLElement>('[data-hist-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.histMode = (btn.getAttribute('data-hist-mode') || 'cpu') as GfxHistMode;
@@ -506,7 +756,10 @@ export class GfxViewController {
       h += `<div class="kv"><span class="kv-k">BufferQueue</span><span class="kv-v">Dequeue ${fmtMs(frame.dequeueMs)} · Queue ${fmtMs(frame.queueMs)}</span></div>`;
     }
     if (frame.inputQueueDelayMs != null) {
-      h += `<div class="kv"><span class="kv-k">输入入队延迟</span><span class="kv-v${frame.inputQueueDelayMs > b ? ' warn' : ''}">${frame.inputQueueDelayMs.toFixed(2)}ms（OldestInput → HandleInput）</span></div>`;
+      h += `<div class="kv"><span class="kv-k">输入等待(入队)</span><span class="kv-v${frame.inputQueueDelayMs > b ? ' warn' : ''}">${frame.inputQueueDelayMs.toFixed(2)}ms（OldestInput → HandleInput，不计入总耗时）</span></div>`;
+    }
+    if (frame.displayPresentDelayMs != null) {
+      h += `<div class="kv"><span class="kv-k">显示呈现延迟</span><span class="kv-v muted">${frame.displayPresentDelayMs.toFixed(2)}ms（DisplayPresentTime - IntendedVsync，仅参考不计入渲染耗时）</span></div>`;
     }
     if (frame.flagNames.length) {
       h += `<div class="kv"><span class="kv-k">Flags</span><span class="kv-v">${esc(frame.flagNames.join(', '))} (${frame.flags})</span></div>`;
@@ -518,7 +771,7 @@ export class GfxViewController {
     let cursor = 0;
     for (const s of GFX_STAGES) {
       const v = frame.stages[s.key] || 0;
-      if (frame.source === 'profile4' && v === 0) continue;
+      if (!frame.stageValid[s.key] && v === 0) continue;
       const leftPct = Math.min(100, (cursor / span) * 100);
       const widthPct = Math.min(100 - leftPct, (v / span) * 100);
       cursor += v;
@@ -529,7 +782,7 @@ export class GfxViewController {
     h += '<div class="doc-sec"><div class="doc-label">分阶段明细与说明</div><table class="ev-table"><thead><tr><th>阶段</th><th>耗时</th><th>占比</th><th>说明</th></tr></thead><tbody>';
     for (const s of GFX_STAGES) {
       const v = frame.stages[s.key] || 0;
-      if (frame.source === 'profile4' && v === 0) continue;
+      if (!frame.stageValid[s.key] && v === 0) continue;
       const pct = frame.totalMs > 0 ? (v / frame.totalMs) * 100 : 0;
       h += `<tr><td class="ev-k">${esc(s.label)}<div class="ev-k-zh">${esc(s.thread)} · ${esc(s.formula)}</div></td><td class="ev-v">${v.toFixed(2)}ms</td><td class="ev-v">${pct.toFixed(1)}%</td><td class="ev-d">${esc(s.desc)}</td></tr>`;
     }

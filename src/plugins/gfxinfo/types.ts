@@ -7,7 +7,8 @@ export type GfxStageKey =
   | 'syncWait'
   | 'syncUpload'
   | 'issueCmd'
-  | 'swapBuffers';
+  | 'swapBuffers'
+  | 'gpuWait';
 
 export type GfxCounterKey =
   | 'missedVsync'
@@ -21,7 +22,7 @@ export interface GfxStageDef {
   key: GfxStageKey;
   label: string;
   short: string;
-  thread: 'UI' | 'RT';
+  thread: 'UI' | 'RT' | 'GPU';
   color: string;
   formula: string;
   desc: string;
@@ -50,6 +51,7 @@ export interface GfxFrameStages {
   syncUpload: number;
   issueCmd: number;
   swapBuffers: number;
+  gpuWait: number;
 }
 
 export interface GfxFrameRaw {
@@ -64,12 +66,17 @@ export interface GfxFrameRaw {
   renderThreadMs: number;
   gpuMs: number | null;
   gpuPostSwapMs: number | null;
+  /** 前置输入等待（OldestInputEvent -> HandleInputStart），仅含触摸事件的帧有效，不重复计入 totalMs */
   inputQueueDelayMs: number | null;
+  /** 显示呈现延迟（DisplayPresentTime -> IntendedVsync），仅参考展示，不计入渲染总耗时 */
+  displayPresentDelayMs: number | null;
   dequeueMs: number | null;
   queueMs: number | null;
   frameIntervalMs: number | null;
   deadlineBudgetMs: number | null;
   stages: GfxFrameStages;
+  /** 各阶段在本帧是否存在有效时间戳（用于统计有效帧数） */
+  stageValid: Record<GfxStageKey, boolean>;
 }
 
 export interface GfxEnrichedFrame extends GfxFrameRaw {
@@ -143,15 +150,20 @@ export interface GfxInfoModel {
 }
 
 export interface GfxStageBreakdownItem {
-  key: GfxStageKey;
+  key: GfxStageKey | 'inputWait';
   label: string;
   short: string;
-  thread: 'UI' | 'RT';
+  thread: 'UI' | 'RT' | 'GPU' | 'PRE';
   color: string;
+  /** 不计入渲染总耗时的前置辅助指标标记（如输入等待 OldestInputEvent->HandleInputStart） */
+  excludedFromTotal?: boolean;
+  validCount: number;
+  p50All: number;
   avgAll: number;
   p90All: number;
   maxAll: number;
   shareAll: number;
+  p50Jank: number;
   avgJank: number;
   maxJank: number;
   shareJank: number;
@@ -171,7 +183,10 @@ export interface GfxDiagnosticFinding {
 
 export interface GfxAnalysisResult {
   frameMode: 'framestats' | 'profile4' | 'summary';
+  /** 屏幕刷新周期预算（1000/Hz，如 90Hz=11.12ms） */
   budgetMs: number;
+  /** A12+ FrameDeadline 中位截止预算（若存在且高于单刷新周期，AOSP 以此判定 Janky frames） */
+  deadlineBudgetMs: number | null;
   hzLabel: string;
   hzSource: string;
   verdict: { level: 'ok' | 'warn' | 'bad'; label: string; desc: string };
@@ -205,10 +220,38 @@ export interface GfxAnalysisResult {
     highDequeueFrames: number;
   };
   stageBreakdown: GfxStageBreakdownItem[];
+  /** 前置输入等待（OldestInputEvent -> HandleInputStart）统计（不重复计入渲染总耗时） */
+  inputWaitStat: GfxStageBreakdownItem | null;
+  /** 显示呈现延迟（DisplayPresentTime - IntendedVsync）参考统计（明确不计入渲染总耗时） */
+  displayPresentSummary: { validCount: number; p50: number; p90: number; max: number } | null;
   findings: GfxDiagnosticFinding[];
+}
+
+export interface GfxProcessRowSummary {
+  idx: number;
+  pid: number | null;
+  processName: string;
+  verdictLevel: 'ok' | 'warn' | 'bad';
+  verdictLabel: string;
+  totalFrames: number;
+  jankyFrames: number;
+  jankyPct: number;
+  p50: number | null;
+  p90: number | null;
+  p95: number | null;
+  p99: number | null;
+  gpuP90: number | null;
+  framestatsCount: number;
+  profile4Count: number;
+  attachedViews: number | null;
+  gpuMemMb: number | null;
+  pipeline: string;
+  topCauseTag: string;
 }
 
 export type GfxHzMode = 'auto' | '60' | '90' | '120' | '144';
 export type GfxFrameFilter = 'all' | 'jank' | 'severe';
 export type GfxFrameSort = 'index' | 'total' | 'ui' | 'rt' | 'gpu';
 export type GfxHistMode = 'cpu' | 'gpu';
+export type GfxViewMode = 'overview' | 'detail';
+export type GfxProcSort = 'jankPct' | 'jankyFrames' | 'p90' | 'p99' | 'totalFrames' | 'gpuMem' | 'views' | 'name';

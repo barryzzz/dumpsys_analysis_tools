@@ -83,12 +83,21 @@ export const GFX_STAGES: readonly GfxStageDef[] = [
   },
   {
     key: 'swapBuffers',
-    label: '交换缓冲/队列',
+    label: '提交合成 (Swap)',
     short: 'Swap',
     thread: 'RT',
     color: '#f85149',
-    formula: 'FrameCompleted - SwapBuffers',
-    desc: 'eglSwapBuffers / queueBuffer 交付 SurfaceFlinger 并等待可用 Buffer（dequeueBuffer）的耗时。偏高常反映 GPU/SF 下游背压。'
+    formula: 'SwapBuffersCompleted - SwapBuffers (或 FrameCompleted - SwapBuffers)',
+    desc: 'RenderThread 执行 eglSwapBuffers / queueBuffer 提交到 SurfaceFlinger 及等待可用 Buffer（dequeueBuffer）的 CPU 耗时。偏高反映 BufferQueue 下游背压。'
+  },
+  {
+    key: 'gpuWait',
+    label: 'GPU 执行等待',
+    short: 'GPUW',
+    thread: 'GPU',
+    color: '#a371f7',
+    formula: 'FrameCompleted - SwapBuffersCompleted (A12+)',
+    desc: 'RenderThread 提交完 SwapBuffers 后，等待 GPU 完成栅栏（GpuCompleted）的尾部耗时（仅 A12+ 含 SwapBuffersCompleted 列时拆分，避免误判为 BufferQueue 阻塞）。'
   }
 ];
 
@@ -279,6 +288,18 @@ function parseProcessBlock(blockText: string, pid: number | null, processName: s
   const gpuHistMatch = blockText.match(/^GPU HISTOGRAM:\s*(.+)$/m);
   if (gpuHistMatch) proc.gpuHistogram = parseGfxHistogramLine(gpuHistMatch[1]);
 
+  // AOSP 在 Total frames rendered: 0 时会输出最大桶哨兵值 4950ms 作为各百分位，必须清零为 null 避免误报严重卡顿
+  if (proc.totalFrames === 0) {
+    if ((proc.percentiles.p50 ?? 0) >= 4900) proc.percentiles.p50 = null;
+    if ((proc.percentiles.p90 ?? 0) >= 4900) proc.percentiles.p90 = null;
+    if ((proc.percentiles.p95 ?? 0) >= 4900) proc.percentiles.p95 = null;
+    if ((proc.percentiles.p99 ?? 0) >= 4900) proc.percentiles.p99 = null;
+    if ((proc.gpuPercentiles.p50 ?? 0) >= 4900) proc.gpuPercentiles.p50 = null;
+    if ((proc.gpuPercentiles.p90 ?? 0) >= 4900) proc.gpuPercentiles.p90 = null;
+    if ((proc.gpuPercentiles.p95 ?? 0) >= 4900) proc.gpuPercentiles.p95 = null;
+    if ((proc.gpuPercentiles.p99 ?? 0) >= 4900) proc.gpuPercentiles.p99 = null;
+  }
+
   // 1) ---PROFILEDATA---（framestats，动态表头适配 A9–A16，并捕获所属 Window 名）
   const pdRe = /---PROFILEDATA---([\s\S]*?)---PROFILEDATA---/g;
   let pdm: RegExpExecArray | null;
@@ -330,8 +351,10 @@ function parseProcessBlock(blockText: string, pid: number | null, processName: s
       const syncStart = getTs('SyncStart');
       const issueStart = getTs('IssueDrawCommandsStart');
       const swapBuffers = getTs('SwapBuffers');
+      const swapBuffersCompleted = getTs('SwapBuffersCompleted');
       const frameCompleted = getTs('FrameCompleted');
       const gpuCompleted = getTs('GpuCompleted');
+      const displayPresentTime = getTs('DisplayPresentTime');
       const frameDeadline = getTs('FrameDeadline');
       const frameIntervalMs = getDur('FrameInterval');
       const dequeueMs = getDur('DequeueBufferDuration');
@@ -341,6 +364,9 @@ function parseProcessBlock(blockText: string, pid: number | null, processName: s
       const totalMs = nsDiffMs(frameCompleted, intendedVsync);
       if (totalMs == null || totalMs <= 0 || totalMs > 60000) continue;
 
+      // A12+ 含 SwapBuffersCompleted 时将「提交合成(CPU Swap)」与「GPU 执行等待(FrameCompleted - SwapBuffersCompleted)」拆开，避免将纯 GPU 渲染误判为 BufferQueue 背压
+      const hasSwapDone = swapBuffersCompleted != null && swapBuffers != null && swapBuffersCompleted >= swapBuffers && swapBuffersCompleted <= frameCompleted;
+      const swapEndTs = hasSwapDone ? swapBuffersCompleted : frameCompleted;
       const stages = {
         vsyncDelay: clamp0(nsDiffMs(handleInputStart ?? vsync, intendedVsync)),
         input: clamp0(nsDiffMs(animStart, handleInputStart)),
@@ -350,10 +376,28 @@ function parseProcessBlock(blockText: string, pid: number | null, processName: s
         syncWait: clamp0(nsDiffMs(syncStart, syncQueued)),
         syncUpload: clamp0(nsDiffMs(issueStart, syncStart)),
         issueCmd: clamp0(nsDiffMs(swapBuffers, issueStart)),
-        swapBuffers: clamp0(nsDiffMs(frameCompleted, swapBuffers))
+        swapBuffers: clamp0(nsDiffMs(swapEndTs, swapBuffers)),
+        gpuWait: hasSwapDone ? clamp0(nsDiffMs(frameCompleted, swapBuffersCompleted)) : 0
+      };
+      const stageValid = {
+        vsyncDelay: (handleInputStart ?? vsync) != null && intendedVsync != null,
+        input: animStart != null && handleInputStart != null,
+        animation: traversalsStart != null && animStart != null,
+        measureLayout: drawStart != null && traversalsStart != null,
+        draw: syncQueued != null && drawStart != null,
+        syncWait: syncStart != null && syncQueued != null,
+        syncUpload: issueStart != null && syncStart != null,
+        issueCmd: swapBuffers != null && issueStart != null,
+        swapBuffers: swapEndTs != null && swapBuffers != null,
+        gpuWait: hasSwapDone
       };
       const inputQueueDelayMs =
         oldestInput != null && handleInputStart != null ? clamp0(nsDiffMs(handleInputStart, oldestInput)) : null;
+      let displayPresentDelayMs: number | null = null;
+      if (displayPresentTime != null) {
+        const dp = nsDiffMs(displayPresentTime, intendedVsync);
+        if (dp != null && dp > 0 && dp < 60000) displayPresentDelayMs = dp;
+      }
       const uiThreadMs = clamp0(nsDiffMs(syncQueued, intendedVsync));
       const renderThreadMs = clamp0(nsDiffMs(frameCompleted, syncStart));
 
@@ -382,11 +426,13 @@ function parseProcessBlock(blockText: string, pid: number | null, processName: s
         gpuMs,
         gpuPostSwapMs,
         inputQueueDelayMs,
+        displayPresentDelayMs,
         dequeueMs,
         queueMs,
         frameIntervalMs: frameIntervalMs != null && frameIntervalMs >= 4 && frameIntervalMs <= 50 ? frameIntervalMs : null,
         deadlineBudgetMs: deadlineBudgetMs != null && deadlineBudgetMs > 0 && deadlineBudgetMs < 200 ? deadlineBudgetMs : null,
-        stages
+        stages,
+        stageValid
       });
     }
   }
@@ -429,6 +475,7 @@ function parseProcessBlock(blockText: string, pid: number | null, processName: s
             gpuMs: null,
             gpuPostSwapMs: null,
             inputQueueDelayMs: null,
+            displayPresentDelayMs: null,
             dequeueMs: null,
             queueMs: null,
             frameIntervalMs: null,
@@ -442,7 +489,20 @@ function parseProcessBlock(blockText: string, pid: number | null, processName: s
               syncWait: 0,
               syncUpload: pr,
               issueCmd: pc,
-              swapBuffers: ex
+              swapBuffers: ex,
+              gpuWait: 0
+            },
+            stageValid: {
+              vsyncDelay: false,
+              input: false,
+              animation: false,
+              measureLayout: false,
+              draw: true,
+              syncWait: false,
+              syncUpload: true,
+              issueCmd: true,
+              swapBuffers: true,
+              gpuWait: false
             }
           });
         } else {
@@ -496,7 +556,12 @@ function parseProcessBlock(blockText: string, pid: number | null, processName: s
     proc.gpuMemory.totalMb = parseFloat(m[2]);
     proc.gpuMemory.purgeable = m[3] ? m[3].trim() : '';
   }
-  const cacheBlockIdx = blockText.search(/(?:GPU Caches:|CPU Caches:|Caches:)/i);
+  let cacheBlockIdx = blockText.search(/GPU Caches:/i);
+  if (cacheBlockIdx < 0) {
+    // 兼容旧版 A9–A10 无 GPU Caches 前缀（避开 CPU Caches）
+    const legacyMatch = blockText.match(/(?:^|\n)\s*Caches:/i);
+    if (legacyMatch && legacyMatch.index != null) cacheBlockIdx = legacyMatch.index;
+  }
   if (cacheBlockIdx >= 0) {
     const cacheText = blockText.slice(cacheBlockIdx);
     const cacheEnd = cacheText.search(/\n\s*(?:Total GPU memory usage:|GraphicBufferAllocator|Profile data in ms:|View hierarchy:)/i);

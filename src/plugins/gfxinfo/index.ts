@@ -15,7 +15,7 @@ const gfxInfoPlugin: DumpsysPlugin<GfxInfoModel> = {
   icon: '📊',
   cmd: 'dumpsys gfxinfo',
   adbLabel: 'gfxinfo',
-  desc: '渲染耗时分析与掉帧根因定位：Jank 概览 + 帧耗时直方图 + 逐帧管线堆叠图（framestats / Profile 表）+ D1–D10 根因诊断 + 视图/GPU 显存资源检查。',
+  desc: '渲染性能分析与掉帧根因定位：全进程对比表可下钻 + 单包帧统计/Jank 分诊/CPU·GPU 双直方图/Framestats 分阶段中位·P90·最大·有效帧统计表/逐帧堆叠图与单帧瀑布流（显示呈现延迟不计入渲染耗时）。',
   pastePlaceholder:
     '在此粘贴 dumpsys gfxinfo 输出...\n\n' +
     '1. 推荐（含逐帧纳秒级分阶段耗时）：adb shell dumpsys gfxinfo <包名> framestats\n' +
@@ -86,8 +86,9 @@ const gfxInfoPlugin: DumpsysPlugin<GfxInfoModel> = {
   parseErrorMessage:
     '未检测到有效的 GfxInfo 数据，请确认是 dumpsys gfxinfo 输出（含 Total frames rendered / PROFILEDATA / Profile data in ms）',
   parse(rawText) {
-    controller.reset();
-    return parseGfxInfoDump(rawText);
+    const model = parseGfxInfoDump(rawText);
+    controller.reset(model && model.processes.length > 1 ? 'overview' : 'detail');
+    return model;
   },
   getHeaderSummary(model) {
     const p0 = model.processes[0];
