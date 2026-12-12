@@ -27,7 +27,7 @@ RUN curl -fsSL https://dl.google.com/android/repository/platform-tools-latest-li
  && adb version
 
 WORKDIR /app
-COPY adb-bridge.js index.html ./
+COPY adb-bridge.js index.html bridge-commands.json ./
 COPY --from=webbuild /src/webusb-bundle.js ./
 
 EXPOSE 7788

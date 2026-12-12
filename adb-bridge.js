@@ -77,7 +77,7 @@ function gracefulShutdown() {
   process.exit(0);
 }
 
-// cmd -> adb 参数
+// cmd -> adb 参数（内置老数据源命令）
 const COMMAND_MAP = {
   containers: ['shell', 'dumpsys', 'activity', 'containers'],
   activities: ['shell', 'dumpsys', 'activity', 'activities'],
@@ -88,8 +88,63 @@ const COMMAND_MAP = {
   window: ['shell', 'dumpsys', 'window', 'windows'],
   input: ['shell', 'dumpsys', 'input'],
   display: ['shell', 'dumpsys', 'window', 'displays'],
+  // 兜底保留 gfxinfo，优先由 bridge-commands.json 覆盖/扩展
   gfxinfo: ['shell', 'dumpsys', 'gfxinfo']
 };
+
+// 动态加载由构建期从 src/plugins/*/bridge.json 生成的插件命令白名单（零运行时依赖）
+const BRIDGE_COMMANDS_FILE = path.join(__dirname, 'bridge-commands.json');
+const PLUGIN_COMMANDS = {};
+(function loadPluginBridgeCommands() {
+  try {
+    if (!fs.existsSync(BRIDGE_COMMANDS_FILE)) return;
+    const raw = JSON.parse(fs.readFileSync(BRIDGE_COMMANDS_FILE, 'utf8'));
+    const map = (raw && raw.commands) || {};
+    Object.keys(map).forEach(function (id) {
+      const spec = map[id];
+      if (!spec || !Array.isArray(spec.baseArgs) || !spec.baseArgs.length) return;
+      PLUGIN_COMMANDS[id] = spec;
+      COMMAND_MAP[id] = spec.baseArgs.slice();
+    });
+  } catch (e) {
+    console.warn('[adb-bridge] 读取 bridge-commands.json 失败（将仅使用内置命令）:', e && e.message ? e.message : e);
+  }
+})();
+
+// 构造某次 /dump 请求的 adb 参数（支持插件声明式 target/flags 白名单）
+function buildDumpArgs(command, target, searchParams) {
+  const spec = PLUGIN_COMMANDS[command];
+  if (spec) {
+    let args = spec.baseArgs.slice();
+    const tokens = target ? target.split(/\s+/).filter(function (t) { return t && t.charAt(0) !== '-'; }) : [];
+    if (tokens.length) {
+      if (spec.targetMode === 'replaceLast' && args.length > 0) {
+        args = args.slice(0, -1).concat(tokens);
+      } else if (spec.targetMode !== 'none') {
+        args = args.concat(tokens);
+      }
+    }
+    if (spec.flags && searchParams) {
+      Object.keys(spec.flags).forEach(function (flagKey) {
+        if (searchParams.get(flagKey) === '1' && (tokens.length > 0 || spec.targetMode === 'none')) {
+          const cliVal = spec.flags[flagKey];
+          if (cliVal && args.indexOf(cliVal) < 0) args.push(cliVal);
+        }
+      });
+    }
+    return args;
+  }
+  let args = COMMAND_MAP[command].slice();
+  if (command === 'viewtop' && target) {
+    // 指定 Activity：dumpsys activity <component>（top 关键字替换为 component）
+    args = ['shell', 'dumpsys', 'activity'].concat(target.split(/\s+/).filter(Boolean));
+  } else if (command === 'gfxinfo' && target) {
+    const framestats = searchParams && searchParams.get('framestats') === '1';
+    args = ['shell', 'dumpsys', 'gfxinfo'].concat(target.split(/\s+/).filter(Boolean));
+    if (framestats && args.indexOf('framestats') < 0) args.push('framestats');
+  }
+  return args;
+}
 
 function sendJson(res, code, obj) {
   const body = JSON.stringify(obj);
@@ -312,20 +367,10 @@ const server = http.createServer(async (req, res) => {
       const command = (url.searchParams.get('command') || '').trim();
       const target = (url.searchParams.get('target') || '').trim();
       if (!COMMAND_MAP[command]) {
-        sendText(res, 400, '未知 command：' + command + '（应为 containers|activities|viewtop|amstack|windowcontainers|surfaceflinger|window|input|display|gfxinfo）');
+        sendText(res, 400, '未知 command：' + command + '（可用：' + Object.keys(COMMAND_MAP).join('|') + '）');
         return;
       }
-      let args = COMMAND_MAP[command].slice();
-      if (command === 'viewtop' && target) {
-        // 指定 Activity：dumpsys activity <component>（top 关键字替换为 component）
-        args = ['shell', 'dumpsys', 'activity'].concat(target.split(/\s+/).filter(Boolean));
-      } else if (command === 'gfxinfo') {
-        const framestats = url.searchParams.get('framestats') === '1';
-        if (target) {
-          args = ['shell', 'dumpsys', 'gfxinfo'].concat(target.split(/\s+/).filter(Boolean));
-          if (framestats && !args.includes('framestats')) args.push('framestats');
-        }
-      }
+      let args = buildDumpArgs(command, target, url.searchParams);
       if (device) args = ['-s', device].concat(args);
       const r = await runAdb(args, { timeout: DUMP_TIMEOUT });
       if (r.spawnError) {
@@ -377,10 +422,10 @@ function onReady() {
   // （供 WorkBuddy / 其他宿主在后台托管时使用，避免重复弹出浏览器）
   if (process.env.ADB_BRIDGE_NO_BROWSER === '1' || HOST === '0.0.0.0' || HOST === '::') {
     console.log('[adb-bridge] 后台/容器模式，跳过自动打开浏览器（由宿主托管）。');
-    console.log('[adb-bridge] 停止服务请按 Ctrl+C，或关闭页面后自动停止。');
+    console.log('[adb-bridge] 停止服务请按 Ctrl+C（刷新或关闭网页不会误停桥接）。');
   } else {
     console.log('[adb-bridge] 正在自动打开浏览器……（若未弹出，请手动访问上面的地址）');
-    console.log('[adb-bridge] 停止服务请按 Ctrl+C，或关闭页面后自动停止。');
+    console.log('[adb-bridge] 停止服务请按 Ctrl+C 或关闭本终端窗口（刷新网页不会停止桥接）。');
     openBrowser(url);
   }
 }
@@ -416,5 +461,5 @@ process.on('SIGTERM', function () {
 
 // 便于单元测试
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { parseDevices, COMMAND_MAP };
+  module.exports = { parseDevices, COMMAND_MAP, PLUGIN_COMMANDS, buildDumpArgs };
 }

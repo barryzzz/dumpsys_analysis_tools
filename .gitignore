@@ -6,5 +6,6 @@ desktop.ini
 *.swp
 *~
 node_modules/
+.build-tmp/
 
 # 注意：node/node.exe 是本工具自带的便携运行时，需保留在仓库中（不要忽略）。

@@ -1,0 +1,18 @@
+{
+  "generatedBy": "vite build (src/plugins/*/bridge.json)",
+  "commands": {
+    "gfxinfo": {
+      "id": "gfxinfo",
+      "label": "gfxinfo",
+      "baseArgs": [
+        "shell",
+        "dumpsys",
+        "gfxinfo"
+      ],
+      "targetMode": "append",
+      "flags": {
+        "framestats": "framestats"
+      }
+    }
+  }
+}

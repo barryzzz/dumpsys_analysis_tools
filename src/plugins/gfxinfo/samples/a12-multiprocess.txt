@@ -1,0 +1,63 @@
+Applications Graphics Acceleration Info:
+Uptime: 98421011 Realtime: 188291044
+
+** Graphics info for pid 9410 [com.android.systemui] **
+
+Stats since: 98300000000000ns
+Total frames rendered: 180
+Janky frames: 4 (2.22%)
+50th percentile: 6ms
+90th percentile: 11ms
+95th percentile: 14ms
+99th percentile: 19ms
+Number Missed Vsync: 1
+Number High input latency: 0
+Number Slow UI thread: 2
+Number Slow bitmap uploads: 0
+Number Slow issue draw commands: 1
+Number Frame deadline missed: 4
+HISTOGRAM: 5ms=72 6ms=46 8ms=30 10ms=16 12ms=8 14ms=4 18ms=3 20ms=1
+
+Total ViewRootImpl   : 3
+Total attached Views : 142
+Total RenderNode     : 88.20 kB (used) / 128.00 kB (capacity)
+Pipeline=Skia (OpenGL)
+Total GPU memory usage:
+  28311552 bytes, 27.00 MB (4.20 MB is purgeable)
+
+** Graphics info for pid 14205 [com.example.gallery] **
+
+Stats since: 98350000000000ns
+Total frames rendered: 260
+Janky frames: 41 (15.77%)
+50th percentile: 10ms
+90th percentile: 24ms
+95th percentile: 34ms
+99th percentile: 52ms
+Number Missed Vsync: 5
+Number High input latency: 2
+Number Slow UI thread: 18
+Number Slow bitmap uploads: 21
+Number Slow issue draw commands: 11
+Number Frame deadline missed: 41
+HISTOGRAM: 5ms=30 7ms=48 9ms=54 11ms=42 13ms=25 15ms=20 18ms=14 22ms=11 28ms=8 34ms=5 46ms=2 54ms=1
+
+Profile data in ms:
+
+	com.example.gallery/com.example.gallery.GridActivity/android.view.ViewRootImpl@4d1e2a (visibility=0)
+	Draw	Prepare	Process	Execute
+	2.14	0.82	3.10	1.12
+	3.45	11.80	4.25	1.40
+	2.30	0.95	2.88	0.96
+	8.90	14.20	5.10	1.85
+	2.10	0.78	2.92	1.05
+	4.12	1.45	12.60	4.80
+	2.60	0.88	3.05	1.15
+	6.40	16.50	4.90	2.10
+
+Total ViewRootImpl   : 1
+Total attached Views : 228
+Total RenderNode     : 164.00 kB (used) / 256.00 kB (capacity)
+Pipeline=Skia (OpenGL)
+Total GPU memory usage:
+  169869312 bytes, 162.00 MB (38.50 MB is purgeable)

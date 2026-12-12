@@ -1,0 +1,1588 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dumpsys Activity Containers Visualizer | Android 9-16</title>
+<style>
+/* ============================== Reset & Base ============================== */
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg-primary:#0d1117;
+  --bg-secondary:#161b22;
+  --bg-tertiary:#21262d;
+  --bg-hover:rgba(88,166,255,.08);
+  --bg-selected:rgba(88,166,255,.15);
+  --border:#30363d;
+  --border-light:#484f58;
+  --text-primary:#e6edf3;
+  --text-secondary:#8b949e;
+  --text-muted:#6e7681;
+  --accent-blue:#58a6ff;
+  --accent-green:#3fb950;
+  --accent-purple:#bc8cff;
+  --accent-orange:#d29922;
+  --accent-teal:#39d0d6;
+  --accent-red:#f85149;
+  --accent-pink:#f778ba;
+  --accent-gray:#8b949e;
+  --shadow:0 8px 24px rgba(0,0,0,.4);
+  --radius:6px;
+  --radius-sm:4px;
+  --mono:'SF Mono','Cascadia Code','Fira Code','JetBrains Mono',Consolas,'Liberation Mono',Menlo,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;
+}
+html,body{height:100%;overflow:hidden}
+body{
+  font-family:var(--sans);
+  background:var(--bg-primary);
+  color:var(--text-primary);
+  font-size:14px;
+  line-height:1.5;
+  display:flex;
+  flex-direction:column;
+}
+
+/* ============================== Header ============================== */
+.app-header{
+  display:flex;align-items:center;gap:16px;
+  padding:10px 20px;
+  background:var(--bg-secondary);
+  border-bottom:1px solid var(--border);
+  flex-shrink:0;
+}
+.app-header h1{
+  font-size:16px;font-weight:600;
+  display:flex;align-items:center;gap:8px;
+}
+.app-header h1 .icon{font-size:20px}
+.version-badge{
+  font-size:11px;font-weight:600;
+  padding:2px 8px;border-radius:10px;
+  background:rgba(63,185,80,.15);
+  color:var(--accent-green);
+  border:1px solid rgba(63,185,80,.3);
+  white-space:nowrap;
+}
+.version-badge.app-version{
+  background:rgba(88,166,255,.15);
+  color:var(--accent-blue);
+  border-color:rgba(88,166,255,.35);
+}
+.app-header .spacer{flex:1}
+.app-header .header-info{
+  font-size:12px;color:var(--text-secondary);
+}
+
+/* 通用隐藏：用于按需显隐的工具栏按钮（如「定位焦点窗口」仅 HWC 视图出现） */
+.hidden{display:none !important}
+
+/* ============================== Input Panel ============================== */
+.input-panel{
+  flex-shrink:0;
+  background:var(--bg-secondary);
+  border-bottom:1px solid var(--border);
+  padding:12px 20px;
+  transition:max-height .3s ease,opacity .2s ease,padding .3s ease;
+  overflow:hidden;
+}
+/* 收起时只收起 .input-body（输入框+操作区），标题栏始终可见，保证能随时重新展开 */
+.input-panel.collapsed{border-bottom:none;padding-top:10px;padding-bottom:10px;}
+.input-panel .input-body{
+  transition:max-height .3s ease,opacity .2s ease,margin .3s ease;
+  overflow:hidden;max-height:640px;
+}
+.input-panel.collapsed .input-body{
+  max-height:0 !important;padding-top:0;padding-bottom:0;opacity:0;margin-top:0;pointer-events:none;
+}
+.input-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;}
+.input-panel.collapsed .input-head{margin-bottom:0;}
+.input-title{font-size:13px;font-weight:700;color:var(--text-secondary);}
+.input-panel textarea{
+  width:100%;height:140px;
+  background:var(--bg-primary);
+  border:1px solid var(--border);
+  border-radius:var(--radius-sm);
+  color:var(--text-primary);
+  font-family:var(--mono);
+  font-size:12px;
+  padding:10px 12px;
+  resize:vertical;
+  outline:none;
+  transition:border-color .2s;
+}
+.input-panel textarea:focus{border-color:var(--accent-blue)}
+.input-panel textarea::placeholder{color:var(--text-muted)}
+.input-actions{
+  display:flex;align-items:center;gap:8px;
+  margin-top:10px;flex-wrap:wrap;
+}
+.btn{
+  display:inline-flex;align-items:center;gap:6px;
+  padding:6px 14px;
+  background:var(--bg-tertiary);
+  border:1px solid var(--border-light);
+  color:var(--text-primary);
+  border-radius:var(--radius-sm);
+  font-size:13px;font-family:var(--sans);
+  cursor:pointer;
+  transition:background .15s,border-color .15s;
+  white-space:nowrap;
+}
+.btn:hover{background:var(--border);border-color:var(--text-muted)}
+.btn.primary{background:var(--accent-blue);border-color:var(--accent-blue);color:#fff}
+.btn.primary:hover{background:#4493f8}
+.btn.small{padding:4px 10px;font-size:12px}
+.btn .btn-icon{font-size:14px}
+select.btn{
+  appearance:none;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='%238b949e'%3E%3Cpath d='M6 8L2 4h8z'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;
+  background-position:right 8px center;
+  padding-right:28px;
+}
+.file-label{
+  display:inline-flex;align-items:center;gap:6px;
+  padding:6px 14px;
+  background:var(--bg-tertiary);
+  border:1px solid var(--border-light);
+  border-radius:var(--radius-sm);
+  font-size:13px;cursor:pointer;
+  transition:background .15s,border-color .15s;
+}
+.file-label:hover{background:var(--border);border-color:var(--text-muted)}
+.file-label input{display:none}
+
+/* ============================== Viz Panel ============================== */
+.viz-panel{
+  flex:1;display:none;
+  flex-direction:column;
+  min-height:0;
+}
+.viz-panel.active{display:flex}
+
+/* Toolbar */
+.viz-toolbar{
+  display:flex;align-items:center;gap:8px;
+  padding:8px 20px;
+  background:var(--bg-secondary);
+  border-bottom:1px solid var(--border);
+  flex-shrink:0;flex-wrap:wrap;
+}
+.search-box{
+  position:relative;flex:1;min-width:220px;max-width:440px;
+  display:flex;align-items:center;height:30px;
+}
+.search-box input{
+  width:100%;height:30px;box-sizing:border-box;
+  padding:5px 84px 5px 30px;
+  background:var(--bg-primary);
+  border:1px solid var(--border);
+  border-radius:var(--radius-sm);
+  color:var(--text-primary);
+  font-size:13px;outline:none;
+  transition:border-color .15s;
+}
+.search-box input:focus{border-color:var(--accent-blue)}
+.search-box .search-icon{
+  position:absolute;left:9px;top:50%;transform:translateY(-50%);
+  color:var(--text-muted);font-size:14px;pointer-events:none;
+}
+.search-nav{
+  position:absolute;right:6px;top:50%;transform:translateY(-50%);
+  display:none;align-items:center;gap:3px;
+  font-size:11px;color:var(--text-secondary);user-select:none;
+}
+.search-nav.show{display:flex}
+.search-nav button{
+  border:none;background:var(--bg-tertiary);color:var(--text-secondary);
+  width:20px;height:20px;border-radius:4px;cursor:pointer;
+  font-size:13px;line-height:1;padding:0;
+  display:flex;align-items:center;justify-content:center;
+}
+.search-nav button:hover{background:var(--accent-blue);color:#fff}
+.search-nav .search-pos{min-width:36px;text-align:center;font-variant-numeric:tabular-nums}
+.toolbar-separator{
+  width:1px;height:20px;background:var(--border);margin:0 4px;
+}
+
+/* Main Content */
+.main-content{
+  flex:1;display:flex;position:relative;
+  min-height:0;overflow:hidden;
+}
+.tree-panel{
+  flex:1;min-width:0;
+  overflow:auto;
+  padding:8px 12px 8px 8px;
+}
+.details-panel{
+  position:relative;
+  width:380px;flex-shrink:0;
+  background:var(--bg-secondary);
+  border-left:1px solid var(--border);
+  display:flex;flex-direction:column;
+  overflow:hidden;
+  padding:0;
+}
+.details-header{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  flex-shrink:0;padding:10px 12px;
+  background:var(--bg-secondary);border-bottom:1px solid var(--border);
+  z-index:3;
+}
+.details-title{font-size:13px;font-weight:600;color:var(--text-primary)}
+.details-collapse{
+  border:1px solid var(--border-light);background:var(--bg-tertiary);
+  color:var(--text-secondary);border-radius:6px;
+  width:26px;height:24px;cursor:pointer;font-size:14px;line-height:1;
+  display:flex;align-items:center;justify-content:center;flex-shrink:0;
+}
+.details-collapse:hover{color:var(--text-primary);border-color:var(--accent-blue)}
+.details-content{flex:1;overflow:auto;padding:16px}
+.details-panel.empty .details-content{display:none}
+.details-panel.empty .details-placeholder{display:flex}
+.details-panel .details-placeholder{
+  display:none;flex:1;
+  align-items:center;justify-content:center;
+  padding:16px;color:var(--text-muted);font-size:13px;text-align:center;
+}
+.details-panel.collapsed{
+  width:0 !important;min-width:0;flex:0 0 0;padding:0;border-left:none;overflow:hidden;
+}
+.panel-resizer{
+  position:absolute;left:0;top:0;width:7px;height:100%;
+  cursor:col-resize;z-index:6;
+}
+.panel-resizer:hover::after,.panel-resizer.dragging::after{background:var(--accent-blue)}
+.panel-resizer::after{
+  content:"";position:absolute;left:1px;top:50%;transform:translateY(-50%);
+  width:2px;height:36px;background:var(--border-light);border-radius:2px;
+}
+.panel-reopen{
+  position:absolute;right:0;top:50%;transform:translateY(-50%);
+  width:18px;height:64px;
+  background:var(--bg-tertiary);border:1px solid var(--border-light);border-right:none;
+  border-radius:8px 0 0 8px;
+  display:none;align-items:center;justify-content:center;
+  cursor:pointer;color:var(--text-secondary);font-size:14px;z-index:7;
+}
+.panel-reopen:hover{color:var(--text-primary);border-color:var(--accent-blue)}
+
+/* ============================== Tree Diagram ============================== */
+.tree-panel{position:relative;background:var(--bg-primary);overflow:hidden;cursor:grab}
+.tree-panel.vt-mode{cursor:default}
+.tree-panel.panning{cursor:grabbing}
+.diagram-root{position:relative;min-width:100%;min-height:100%;padding:40px;box-sizing:border-box}
+.diagram-svg{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:0}
+.diagram-line{stroke:var(--border-light);stroke-width:1.5;fill:none}
+.diagram-node{
+  position:absolute;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  min-width:72px;max-width:170px;min-height:46px;padding:7px 12px;border-radius:999px;
+  background:var(--bg-secondary);border:2px solid var(--accent-gray);color:var(--text-primary);
+  font-size:11px;text-align:center;cursor:grab;user-select:none;box-shadow:var(--shadow);
+  transition:transform .15s,box-shadow .15s,border-color .15s;
+  transform:translate(-50%,-50%);
+}
+.diagram-node:hover:not(.dragging){transform:translate(-50%,-50%) scale(1.06);box-shadow:0 12px 28px rgba(0,0,0,.5)}
+.diagram-node.dragging{cursor:grabbing;z-index:10}
+.diagram-node.selected{border-color:var(--accent-blue);box-shadow:0 0 0 3px rgba(88,166,255,.25),var(--shadow)}
+.diagram-node.search-match{border-color:var(--accent-orange);box-shadow:0 0 0 3px rgba(210,153,34,.25),var(--shadow)}
+.diagram-node.search-current{border-color:var(--accent-orange);border-width:2px;box-shadow:0 0 0 4px rgba(210,153,34,.5),var(--shadow);z-index:8}
+.node-label{font-family:var(--sans);font-weight:500;line-height:1.25;word-break:break-word;max-width:146px;margin-top:2px}
+.node-type{font-size:9px;text-transform:uppercase;letter-spacing:.5px;opacity:.85;line-height:1.2}
+.node-level{
+  position:absolute;top:-8px;right:-8px;min-width:22px;height:22px;border-radius:11px;
+  background:var(--bg-tertiary);border:1px solid var(--border-light);display:flex;align-items:center;justify-content:center;
+  font-size:9px;color:var(--text-secondary);font-weight:600;padding:0 5px;white-space:nowrap;z-index:2
+}
+.node-toggle{
+  position:absolute;bottom:-9px;left:50%;transform:translateX(-50%);
+  width:18px;height:18px;border-radius:50%;background:var(--bg-tertiary);border:1px solid var(--border-light);
+  display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--text-secondary);
+  cursor:pointer;z-index:3
+}
+.node-toggle:hover{background:var(--border);color:var(--text-primary)}
+.node-hidden-count{
+  position:absolute;top:-5px;right:-8px;font-size:9px;padding:1px 5px;border-radius:8px;
+  background:var(--accent-orange);color:#000;font-weight:600;z-index:3
+}
+.diagram-node.root{border-color:#a78bfa;background:rgba(167,139,250,.12)}
+.diagram-node.display{border-color:#4aa3ff;background:rgba(74,163,255,.12)}
+.diagram-node.displayarea{border-color:#2dd4bf;background:rgba(45,212,191,.12)}
+.diagram-node.taskdisplayarea{border-color:#22d3ee;background:rgba(34,211,238,.12)}
+.diagram-node.stack{border-color:#818cf8;background:rgba(129,140,248,.12)}
+.diagram-node.task{border-color:#34d399;background:rgba(52,211,153,.12)}
+.diagram-node.taskfragment{border-color:#fb923c;background:rgba(251,146,60,.12)}
+.diagram-node.activity{border-color:#38bdf8;background:rgba(56,189,248,.12)}
+.diagram-node.token{border-color:#fbbf24;background:rgba(251,191,36,.12)}
+.diagram-node.ime{border-color:#f472b6;background:rgba(244,114,182,.12)}
+.diagram-node.system{border-color:#94a3b8;background:rgba(148,163,184,.12)}
+.diagram-node.window{border-color:#cbd5e1;background:rgba(203,213,225,.12)}
+.diagram-node.other{border-color:#e879f9;background:rgba(232,121,249,.12)}
+/* 离屏层级节点着色：leash=紫、ActivityRecord 残影(handleNotAlive)=橙 */
+.diagram-node.off-leash{border-color:#a78bfa;background:rgba(167,139,250,.16)}
+.diagram-node.off-ghost{border-color:#fbbf24;background:rgba(251,191,36,.16)}
+/* View 层级树节点（dumpsys activity top）：叶子 View 与 ViewGroup 容器区分配色 */
+.diagram-node.view{border-color:#f59e0b;background:rgba(245,158,11,.10)}
+.diagram-node.view.is-group{border-color:#fb923c;background:rgba(251,146,60,.14);border-style:solid}
+.diagram-node.view .node-type{background:#f59e0b;color:#1a1205}
+/* 「目标 Activity」输入框（仅 viewtop 数据源显示） */
+.view-target-box{display:flex;align-items:center;gap:8px;margin-bottom:8px;padding:6px 10px;background:var(--bg-tertiary,#1b2030);border:1px solid var(--border-light,#2a3142);border-radius:6px;font-size:12.5px}
+.view-target-box label{color:var(--text-secondary,#9aa4b2);white-space:nowrap;font-weight:600}
+.view-target-box input{flex:1;min-width:0;padding:5px 8px;border:1px solid var(--border-light,#2a3142);border-radius:5px;background:var(--bg-primary,#0f1320);color:var(--text-primary,#e6e9ef);font-size:12.5px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.view-target-box input:focus{outline:none;border-color:var(--accent,#4aa3ff)}
+.view-target-hint{color:var(--text-secondary,#9aa4b2);white-space:nowrap}
+
+/* View Top 竖向可折叠大纲（dumpsys activity top / <component> 的 View 层级树） */
+.vt-toolbar{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--border-light,#2a3142);background:var(--bg-secondary,#141a28);flex-wrap:wrap}
+.vt-toolbar .search-icon{opacity:.6;font-size:13px}
+.vt-toolbar input{flex:1;min-width:180px;max-width:440px;padding:6px 10px;border:1px solid var(--border-light,#2a3142);border-radius:6px;background:var(--bg-primary,#0f1320);color:var(--text-primary,#e6e9ef);font-size:13px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.vt-toolbar input:focus{outline:none;border-color:var(--accent,#4aa3ff)}
+.vt-outline{position:absolute;inset:0;overflow:auto;padding:10px 14px 48px}
+.vt-task{margin-bottom:14px;border:1px solid var(--border-light,#2a3142);border-radius:8px;background:var(--bg-secondary,#141a28);overflow:hidden}
+.vt-task.collapsed .vt-list{display:none}
+.vt-task-header{display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--bg-tertiary,#1b2030);cursor:pointer;user-select:none;position:sticky;top:0;z-index:2}
+.vt-task-caret{font-size:15px;color:var(--text-secondary,#9aa4b2);width:22px;text-align:center;flex:0 0 auto}
+.vt-task-title{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;flex-wrap:wrap}
+.vt-task-id{color:var(--accent,#4aa3ff);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.vt-task-pkg{color:var(--text-secondary,#9aa4b2);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}
+.vt-task-act{color:var(--text-primary,#e6e9ef)}
+.vt-task-count{margin-left:auto;font-size:11.5px;color:var(--text-secondary,#9aa4b2);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.vt-list{padding:4px 0}
+.vt-entry{position:relative}
+.vt-node{display:flex;align-items:center;gap:6px;padding:3px 8px;cursor:pointer;border-radius:4px;font-size:13px;line-height:1.5}
+.vt-node:hover{background:var(--bg-tertiary,#1b2030)}
+.vt-node.selected{background:rgba(74,163,255,.18);box-shadow:inset 0 0 0 1px var(--accent,#4aa3ff)}
+.vt-caret{width:22px;text-align:center;font-size:14px;color:var(--text-secondary,#9aa4b2);flex:0 0 auto}
+.vt-caret.leaf{visibility:hidden}
+.vt-class{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--text-primary,#e6e9ef);font-weight:600}
+.vt-class.hl{background:rgba(227,179,65,.3);border-radius:3px;padding:0 2px}
+.vt-node.is-group .vt-class{color:#fb923c}   /* ViewGroup 容器型 View 橙色 */
+.vt-tag{font-size:11px;color:var(--text-secondary,#9aa4b2);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:0 4px;border:1px solid var(--border-light,#2a3142);border-radius:4px;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vt-vis{flex:0 0 auto;width:18px;height:18px;line-height:18px;text-align:center;border-radius:4px;font-size:11px;font-weight:700;color:#0f1320}
+.vt-vis.visible{background:#3fb950}
+.vt-vis.invisible{background:#e3b341}
+.vt-vis.gone{background:#8b949e}
+
+/* View Top 呈现切换 + 面包屑/子树聚焦 */
+.vt-mode-switch{display:flex;gap:4px;flex:0 0 auto}
+.vt-mode-switch .seg-btn{padding:5px 10px;font-size:12.5px}
+.vt-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.vt-focus{position:absolute;inset:0;overflow:auto;padding:10px 14px 48px}
+.vt-breadcrumb{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:8px 10px;margin:-10px -14px 12px;background:var(--bg-secondary,#141a28);border-bottom:1px solid var(--border-light,#2a3142);font-size:12.5px}
+.vt-crumb{color:var(--accent,#4aa3ff);cursor:pointer;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:1px 5px;border-radius:4px}
+.vt-crumb:hover{background:rgba(74,163,255,.15)}
+.vt-crumb.current{color:var(--text-primary,#e6e9ef);cursor:default;font-weight:600}
+.vt-crumb-sep{color:var(--text-secondary,#9aa4b2);opacity:.6}
+.vt-focus-root{padding:4px 0}
+.vt-task-select{background:var(--bg-secondary,#141a28);color:var(--text-primary,#e6e9ef);border:1px solid var(--border-light,#2a3142);border-radius:6px;padding:4px 8px;font-size:12.5px;max-width:340px;cursor:pointer}
+.vt-task-select:hover{border-color:var(--accent,#4aa3ff)}
+.vt-focus-taskhdr{padding:6px 10px;margin:-10px -14px 10px;background:rgba(74,163,255,.08);border-bottom:1px solid var(--border-light,#2a3142);color:var(--text-secondary,#9aa4b2);font-size:12px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:break-all}
+
+/* 合成图层树节点配色 */
+.diagram-node.layer-root{border-color:#94a3b8;background:rgba(148,163,184,.10);border-style:dashed}
+.diagram-node.layer-window{border-color:#4aa3ff;background:rgba(74,163,255,.14)}
+.diagram-node.layer-surfaceview{border-color:#34d399;background:rgba(52,211,153,.16)}
+.diagram-node.layer-system{border-color:#94a3b8;background:rgba(148,163,184,.18)}
+.diagram-node.layer-ime{border-color:#f472b6;background:rgba(244,114,182,.14)}
+.diagram-node.layer-token{border-color:#fbbf24;background:rgba(251,191,36,.14)}
+.diagram-node.layer-wallpaper{border-color:#a78bfa;background:rgba(167,139,250,.14)}
+/* 硬件合成 (HWC/DEVICE) 特殊高亮 */
+.diagram-node.hwc{border-color:#f59e0b !important;box-shadow:0 0 0 2px rgba(245,158,11,.35),var(--shadow)}
+/* 不可见 / 可能不上屏：灰显 */
+.diagram-node.layer-hidden{opacity:.4;filter:grayscale(.7)}
+/* SurfaceView 角标 */
+.node-sv-badge{position:absolute;top:-8px;left:50%;transform:translateX(-50%);font-size:9px;font-weight:700;padding:1px 6px;border-radius:8px;background:#34d399;color:#06281a;white-space:nowrap}
+
+/* HWC 合成预览 - 3D 层叠卡片 */
+.hwc-root{display:block;padding:0}
+.hwc-svg{display:block;max-width:none}
+.hwc-slab{cursor:pointer;transition:filter .15s ease, opacity .15s ease}
+.hwc-slab.dim{opacity:.32;filter:brightness(.55)}
+.hwc-slab.hover{filter:brightness(1.25) drop-shadow(0 0 8px rgba(255,255,255,.35))}
+.hwc-slab.selected .hwc-card-body{stroke:#fff !important;stroke-width:3 !important;filter:drop-shadow(0 0 6px rgba(255,255,255,.75))}
+/* 焦点窗口：金色描边 + 发光，与 [Focused] 标记呼应 */
+.hwc-slab.focused .hwc-card-body{stroke:#ffd54a !important;stroke-width:3.5 !important;filter:drop-shadow(0 0 10px rgba(255,213,74,.9))}
+.hwc-slab.focused{filter:brightness(1.08)}
+.hwc-screen-rect{cursor:pointer;transition:opacity .15s ease}
+.hwc-screen-rect.dim{opacity:.25}
+.hwc-screen-rect.hover rect{stroke:#fff !important;stroke-width:2.5 !important;filter:drop-shadow(0 0 5px currentColor)}
+.hwc-gap-box{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-secondary)}
+.hwc-gap-box input[type=range]{width:110px}
+.hwc-gap-box.hidden{display:none}
+
+/* HWC 浮层：屏幕占位与图例，固定在画布角落，不随画布平移/缩放，绝不会遮挡图层卡片 */
+#tree-root{transform-origin:0 0}
+.hwc-overlays{position:absolute;inset:0;pointer-events:none;z-index:6}
+.hwc-float{position:absolute;pointer-events:auto;background:rgba(13,17,23,.9);border:1px solid var(--border);border-radius:10px;padding:8px 10px;box-shadow:0 6px 18px rgba(0,0,0,.4);backdrop-filter:blur(2px)}
+.hwc-float .float-title{font-size:11px;font-weight:600;color:var(--text-secondary);margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.hwc-float .float-title .hint{font-size:9px;color:var(--text-muted);font-weight:400}
+.hwc-screen-panel{bottom:14px;right:14px}
+.hwc-legend-panel{top:14px;right:14px}
+.hwc-float svg{display:block}
+.hwc-float.hidden{display:none}
+
+/* 工具栏浮层开关 */
+.hwc-toggle{display:flex;align-items:center;gap:6px;font-size:12px}
+.hwc-toggle.hidden{display:none}
+.hwc-toggle .seg-btn{display:flex;align-items:center;gap:4px}
+.hwc-toggle .seg-btn.active{background:rgba(52,211,153,.16);color:#34d399;border-color:#34d399}
+
+/* HWC 图层列表 */
+.hwc-list-root{width:100%;height:100%;overflow:auto;padding:16px;box-sizing:border-box}
+.hwc-list-wrap{min-width:900px;max-width:1400px;margin:0 auto;background:var(--bg-secondary);border:1px solid var(--border);border-radius:12px;padding:16px}
+.hwc-list-title{font-size:14px;font-weight:700;color:var(--text-primary);margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid var(--border)}
+.hwc-list-table{width:100%;border-collapse:collapse;font-size:12px;color:var(--text-secondary)}
+.hwc-list-table th{text-align:left;padding:8px 10px;background:var(--bg-tertiary);color:var(--text-primary);font-weight:600;border-bottom:1px solid var(--border);position:sticky;top:0;z-index:2}
+.hwc-list-table td{padding:8px 10px;border-bottom:1px solid var(--border);white-space:nowrap;vertical-align:middle}
+.hwc-list-table tr{cursor:pointer;transition:background .12s}
+.hwc-list-table tbody tr:hover{background:rgba(88,166,255,.12)}
+.hwc-list-table tbody tr.selected{background:rgba(88,166,255,.22)}
+.hwc-list-table tbody tr.dim{opacity:.5}
+.hwc-list-table .name-cell{display:flex;align-items:center;gap:8px;font-weight:600;color:var(--text-primary)}
+.hwc-list-table .comp-dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex-shrink:0}
+.hwc-list-footnote{margin-top:10px;font-size:11px;color:var(--text-muted);line-height:1.5}
+
+
+/* 视图切换分段控件 */
+.view-switch{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.seg-btn{
+  font-size:12px;font-weight:600;padding:5px 12px;border-radius:8px;cursor:pointer;
+  border:1px solid var(--border);background:var(--bg-secondary);color:var(--text-secondary);
+  transition:all .15s;
+}
+.seg-btn:hover{color:var(--text-primary);border-color:var(--accent-blue)}
+.seg-btn.active{background:rgba(88,166,255,.16);color:var(--accent-blue);border-color:var(--accent-blue)}
+.view-hint{font-size:11px;color:var(--text-muted);margin-left:4px;padding:2px 8px;border-radius:8px;background:rgba(52,211,153,.12);color:#34d399}
+
+/* 缩放控件 */
+.zoom-box{display:flex;align-items:center;gap:3px}
+.zoom-btn{width:26px;padding:4px 0;font-size:14px;line-height:1;font-weight:700;display:flex;align-items:center;justify-content:center}
+.zoom-val{font-size:12px;font-weight:600;color:var(--text-secondary);min-width:42px;text-align:center;user-select:none;font-variant-numeric:tabular-nums}
+
+.details-header{
+  margin-bottom:12px;
+  padding-bottom:10px;
+  border-bottom:1px solid var(--border);
+}
+.details-title{
+  display:flex;align-items:center;gap:8px;
+  font-size:14px;font-weight:600;
+  margin-bottom:4px;flex-wrap:wrap;
+}
+.details-title .type-badge.has-desc{cursor:pointer}
+.details-title .type-badge.has-desc:hover{opacity:.85}
+.details-title .node-name{word-break:break-all}
+.details-title .node-name.has-desc{cursor:pointer;color:var(--accent-blue)}
+.details-title .node-name.has-desc:hover{text-decoration:underline}
+.container-explanation{
+  font-family:var(--sans);font-size:12px;color:var(--text-secondary);
+  background:var(--bg-primary);border-left:2px solid var(--accent-blue);
+  padding:8px 12px;margin:8px 0 0;border-radius:0 3px 3px 0;line-height:1.6;
+  display:none
+}
+.container-explanation.show{display:block;animation:fadeSlide .15s ease}
+.details-path{
+  font-family:var(--mono);font-size:11px;
+  color:var(--text-muted);
+  word-break:break-all;line-height:1.4;
+}
+.details-rel{
+  font-size:12px;color:var(--text-secondary);
+  margin-top:8px;padding:6px 8px;
+  background:var(--bg-primary);border-radius:4px;
+  border:1px solid var(--border);
+}
+.details-rel strong{color:var(--text-primary);font-weight:600}
+.raw-dump{
+  font-family:var(--mono);font-size:11px;line-height:1.45;
+  white-space:pre-wrap;word-break:break-all;
+  background:var(--bg-primary);border:1px solid var(--border);
+  border-radius:4px;padding:8px 10px;margin:0;color:var(--text-muted);
+  max-height:220px;overflow:auto;
+}
+.details-section{margin-bottom:16px}
+.details-section-title{
+  font-size:11px;font-weight:600;
+  text-transform:uppercase;letter-spacing:.5px;
+  color:var(--text-secondary);
+  margin-bottom:6px;
+}
+/* display 自动体检（异常诊断） */
+.diag-list{display:flex;flex-direction:column;gap:4px;margin-top:4px}
+/* ── VSync 调试面板 ── */
+.vsync-view { position: absolute; inset: 0; overflow: auto; background: var(--bg-primary); padding: 14px 16px 40px; }
+.vs-panel { max-width: 1080px; margin: 0 auto 18px; border: 1px solid var(--border-light); border-radius: var(--radius); background: var(--bg-secondary); overflow: hidden; }
+.vs-panel-head { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--bg-tertiary); border-bottom: 1px solid var(--border-light); }
+.vs-panel-title { font-weight: 700; font-size: 13px; color: var(--text-primary); }
+.vs-sec { padding: 10px 12px; border-bottom: 1px solid var(--border-light); }
+.vs-sec:last-child { border-bottom: none; }
+.vs-sec-t { font-size: 12px; font-weight: 700; color: var(--text-primary); margin-bottom: 7px; }
+/* 语义说明条：解释「预算 vs 实测」这类容易误读的前提，放在对应分区的图上方 */
+.vs-note { font-size: 11.5px; line-height: 1.7; color: var(--text-secondary); background: var(--bg-tertiary); border: 1px solid var(--border-light); border-left: 3px solid #58a6ff; border-radius: var(--radius-sm); padding: 7px 10px; margin-bottom: 9px; }
+.vs-note b { color: var(--text-primary); }
+.vs-note code { font-family: var(--mono); font-size: 10.5px; background: var(--bg-secondary); border-radius: 3px; padding: 1px 4px; color: #79c0ff; }
+.vs-banner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid; }
+.vs-banner.bad { background: rgba(248,81,73,.10); border-color: rgba(248,81,73,.45); }
+.vs-banner.good { background: rgba(63,185,80,.10); border-color: rgba(63,185,80,.40); }
+.vs-banner.unknown { background: var(--bg-tertiary); border-color: var(--border-light); }
+.vs-banner-main { font-size: 15px; font-weight: 700; }
+.vs-banner.bad .vs-banner-main { color: #f85149; }
+.vs-banner.good .vs-banner-main { color: #3fb950; }
+.vs-banner-kv { font-family: var(--mono); font-size: 11.5px; color: var(--text-secondary); }
+.vs-banner-side { font-family: var(--mono); font-size: 11.5px; color: var(--text-muted); }
+.vs-banner-note { font-size: 11px; color: var(--text-muted); width: 100%; margin-top: 2px; }
+.vs-timeline { width: 100%; height: auto; display: block; }
+.vs-tl-name { font-family: var(--mono); font-size: 12px; fill: var(--text-primary); }
+.vs-tl-work { fill: #58a6ff; }
+.vs-tl-ready { fill: none; stroke: #58a6ff; stroke-width: 1; }
+.vs-tl-val { font-family: var(--mono); font-size: 11px; fill: var(--color-text-secondary, #9198a1); }
+.vs-tl-wake { font-family: var(--mono); font-size: 10.5px; fill: #d29922; }
+.vs-tl-axis { stroke: var(--border-light); stroke-width: 1; }
+.vs-tl-tick { font-family: var(--mono); font-size: 11px; fill: var(--text-muted); }
+.vs-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; }
+.vs-card { background: var(--bg-tertiary); border: 1px solid var(--border-light); border-radius: var(--radius-sm); padding: 7px 9px; min-width: 0; }
+.vs-card-t { font-size: 11.5px; font-weight: 700; color: var(--text-primary); margin-bottom: 4px; }
+/* 字段行：键与值同行、值右对齐；放不下时值整体换到下一行（flex-wrap 比 grid 稳，
+   grid 在窄卡片里会把键列压成一个字一行） */
+.vs-fr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 10px; font-size: 11.5px; line-height: 1.6; cursor: help; }
+.vs-fk { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; font-family: var(--mono); color: var(--text-muted); }
+.vs-fv { flex: 1 1 auto; padding-left: 8px; font-family: var(--mono); color: var(--text-primary); text-align: right; word-break: break-all; }
+.vs-fv.is-sentinel { color: #d29922; }
+.vs-fx { display: none; font-size: 11px; color: var(--text-secondary); padding: 2px 0 4px 2px; line-height: 1.6; }
+.vs-fr.open + .vs-fx { display: block; }
+.vs-fx-toggle { font-size: 10.5px; color: var(--text-muted); cursor: pointer; }
+.vs-rmap { width: 100%; border-collapse: collapse; font-size: 11.5px; margin-top: 8px; }
+.vs-rmap th, .vs-rmap td { border: 1px solid var(--border-light); padding: 3px 6px; text-align: left; }
+.vs-rmap th { background: var(--bg-tertiary); color: var(--text-primary); }
+.vs-rmap td { font-family: var(--mono); color: var(--text-primary); }
+/* Callbacks：每线程一张窄卡并排，不再堆成一张 15 行的高卡 */
+.vs-cb-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 6px; }
+.vs-cb { background: var(--bg-secondary); border: 1px solid var(--border-light); border-radius: var(--radius-sm); padding: 6px 8px; min-width: 0; }
+.vs-cb-t { font-family: var(--mono); font-size: 11.5px; font-weight: 700; color: var(--text-primary); margin-bottom: 3px; }
+.vs-cb-wake { font-family: var(--mono); font-size: 10.5px; color: #d29922; margin-top: 3px; line-height: 1.5; word-break: break-all; }
+/* ④相位统计 与 ⑤自动体检 两栏并排（显式两列，不用 auto-fit —— 后者受 grid item 宽度推断影响不稳定） */
+.vs-two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; }
+@media (max-width: 900px) { .vs-two-col { grid-template-columns: 1fr; } }
+/* 别名行（原名 → 归一槽位）键名较长，值另起一行右对齐，避免键名断词错位 */
+.vs-diag { display: flex; flex-direction: column; gap: 4px; }
+.vs-diag-error { border-left: 3px solid #f85149; }
+.vs-diag-warn { border-left: 3px solid #d29922; }
+.vs-diag-info { border-left: 3px solid #8b949e; }
+.vs-diag-ok { border-left: 3px solid #3fb950; }
+.vs-diag-row { display: flex; gap: 7px; align-items: baseline; font-size: 11.5px; background: var(--bg-tertiary); border-radius: var(--radius-sm); padding: 4px 8px; line-height: 1.5; }
+.vs-diag-ic { font-family: var(--mono); font-size: 10.5px; color: var(--text-muted); flex: 0 0 auto; }
+.vs-xref { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 11.5px; color: var(--text-secondary); }
+.vs-xref-warn { color: #d29922; }
+.vs-foot { font-size: 11px; color: var(--text-muted); border-top: 1px solid var(--border-light); padding: 7px 12px; line-height: 1.6; }
+
+.diag-row{
+  display:flex;gap:8px;align-items:flex-start;
+  font-size:12px;line-height:1.5;
+  padding:6px 8px;border-radius:6px;
+  border:1px solid var(--border);background:var(--bg-tertiary);
+}
+.diag-ic{flex-shrink:0;font-size:13px;line-height:1.4}
+.diag-scen{flex-shrink:0;font-size:10px;font-weight:600;padding:1px 6px;border-radius:10px;background:rgba(139,148,158,.18);color:var(--text-secondary);white-space:nowrap}
+.diag-msg{color:var(--text-secondary)}
+.diag-row.diag-error{border-color:rgba(248,81,73,.5);background:rgba(248,81,73,.10)}
+.diag-row.diag-error .diag-ic{color:#f85149}
+.diag-row.diag-warn{border-color:rgba(210,153,34,.5);background:rgba(210,153,34,.10)}
+.diag-row.diag-warn .diag-ic{color:#e3b341}
+.diag-row.diag-info{border-color:var(--border);background:var(--bg-tertiary)}
+.diag-row.diag-info .diag-ic{color:var(--text-secondary)}
+.diag-row.diag-ok{border-color:rgba(63,185,80,.45);background:rgba(63,185,80,.10)}
+.diag-row.diag-ok .diag-ic{color:#3fb950}
+.diag-empty{font-size:12px;color:var(--text-muted);padding:4px 0}
+.prop-list{display:flex;flex-direction:column;gap:1px}
+.prop-row{
+  display:flex;gap:8px;
+  font-family:var(--mono);font-size:12px;
+  padding:3px 6px;border-radius:3px;
+  transition:background .1s;
+}
+.prop-row:hover{background:var(--bg-tertiary)}
+.prop-key{
+  color:var(--accent-blue);
+  flex-shrink:0;
+  word-break:break-all;
+}
+.prop-val{
+  color:var(--text-primary);
+  word-break:break-all;
+  flex:1;min-width:0;
+}
+.prop-val.highlight{color:var(--accent-green)}
+.hl-val{color:var(--accent-orange);font-weight:600}
+.prop-info-icon{margin-left:auto;color:var(--accent-blue);opacity:.4;font-size:12px;flex-shrink:0;transition:opacity .15s}
+.prop-row.has-desc{cursor:pointer}
+.prop-row.has-desc:hover .prop-info-icon{opacity:1}
+.prop-explanation{font-family:var(--sans);font-size:12px;color:var(--text-secondary);background:var(--bg-primary);border-left:2px solid var(--accent-blue);padding:8px 12px;margin:1px 6px 4px;border-radius:0 3px 3px 0;line-height:1.6;display:none}
+.prop-explanation.show{display:block;animation:fadeSlide .15s ease}
+@keyframes fadeSlide{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:translateY(0)}}
+.desc-label{font-weight:600;color:var(--accent-blue);font-size:11px;text-transform:uppercase;letter-spacing:.3px;margin-bottom:4px}
+.desc-version{display:inline-block;font-size:10px;padding:1px 6px;border-radius:3px;background:rgba(63,185,80,.15);color:var(--accent-green);margin-left:6px;vertical-align:middle;white-space:nowrap}
+.desc-meta{margin-top:4px;font-size:11px;color:var(--text-muted)}
+.desc-meta strong{color:var(--text-secondary)}
+.child-list{display:flex;flex-direction:column;gap:2px}
+.child-item{
+  display:flex;align-items:center;gap:6px;
+  padding:3px 6px;border-radius:3px;
+  cursor:pointer;
+  font-size:12px;
+  transition:background .1s;
+}
+.child-item:hover{background:var(--bg-hover)}
+
+/* ============================== Stats Bar ============================== */
+.stats-bar{
+  display:flex;align-items:center;gap:16px;
+  padding:6px 20px;
+  background:var(--bg-secondary);
+  border-top:1px solid var(--border);
+  flex-shrink:0;flex-wrap:wrap;
+}
+.stat-item{
+  display:flex;align-items:center;gap:5px;
+  font-size:12px;color:var(--text-secondary);
+}
+.stat-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0}
+.stat-dot.display{background:var(--accent-blue)}
+.stat-dot.stack{background:var(--accent-purple)}
+.stat-dot.task{background:var(--accent-green)}
+.stat-dot.taskfragment{background:var(--accent-orange)}
+.stat-dot.activity{background:var(--accent-teal)}
+.stat-dot.other{background:var(--accent-pink)}
+.stat-dot.windowtoken{background:var(--accent-pink)}
+.stat-dot.window{background:var(--accent-teal)}
+.stat-dot.taskdisplayarea{background:var(--accent-orange)}
+.stat-dot.leaf{background:var(--accent-gray)}
+/* 离屏层级统计条 */
+.sf-offscreen-stats{
+  display:flex;align-items:center;gap:16px;
+  padding:6px 20px;
+  background:var(--bg-secondary);
+  border-top:1px solid var(--border);
+  flex-shrink:0;flex-wrap:wrap;
+}
+.stat-dot.off-ghost{background:#fbbf24}
+.stat-dot.off-leash{background:#a78bfa}
+.stat-val{font-weight:600;color:var(--text-primary)}
+.stats-bar .spacer{flex:1}
+.legend-hint{font-size:11px;color:var(--text-muted)}
+
+/* ===== dumpsys input 排障面板（独立卡片视图） ===== */
+.input-toolbar{
+  display:flex;align-items:center;gap:12px;
+  padding:8px 16px;background:var(--bg-secondary);border-bottom:1px solid var(--border);
+  flex-shrink:0;
+}
+.it-title{font-size:13px;font-weight:600;color:var(--text-primary)}
+.input-view{
+  position:relative;flex:1;min-width:0;overflow:auto;padding:16px;
+  display:flex;flex-direction:column;gap:14px;
+}
+.input-empty{padding:40px;text-align:center;color:var(--text-muted)}
+.input-switch-bar{display:flex;flex-wrap:wrap;gap:10px}
+.pill{
+  display:inline-flex;align-items:center;gap:6px;
+  padding:5px 12px;border-radius:20px;font-size:13px;
+  border:1px solid var(--border);background:var(--bg-secondary);color:var(--text-secondary);
+}
+.pill b{color:var(--text-primary);font-weight:600}
+.pill.on{background:rgba(34,197,94,.12);border-color:rgba(34,197,94,.45);color:#16a34a}
+.pill.off{background:rgba(239,68,68,.10);border-color:rgba(239,68,68,.4);color:var(--accent-red)}
+.pill.warn{background:rgba(249,115,22,.12);border-color:rgba(249,115,22,.45);color:var(--accent-orange)}
+.input-card{
+  background:var(--bg-secondary);border:1px solid var(--border);border-radius:var(--radius);
+  padding:14px 16px;max-width:880px;
+}
+.input-card h3{margin:0 0 10px;font-size:14px;color:var(--text-primary)}
+.kv{display:flex;align-items:baseline;gap:10px;padding:4px 0;font-size:13px;border-bottom:1px dashed var(--border)}
+.kv:last-child{border-bottom:none}
+.kv-k{color:var(--text-muted);min-width:120px;flex-shrink:0}
+.kv-v{color:var(--text-primary);flex:1;word-break:break-all}
+.kv-v.muted{color:var(--text-muted)}
+.kv-v.warn{color:var(--accent-orange);font-weight:600}
+.kv-tag{display:inline-block;margin-left:4px;padding:1px 7px;border-radius:10px;background:rgba(74,163,255,.15);color:#4aa3ff;font-size:11px}
+.kv-hash{font-family:ui-monospace,monospace;color:var(--text-muted);font-size:12px}
+.kv-group{margin-top:8px;padding-top:8px;border-top:1px solid var(--border)}
+.kv-label{display:block;font-size:12px;font-weight:600;color:var(--text-secondary);margin-bottom:4px}
+.input-warn{margin-top:10px;padding:8px 12px;border-radius:8px;background:rgba(239,68,68,.10);border:1px solid rgba(239,68,68,.4);color:var(--accent-red);font-size:13px}
+.input-ok{margin-top:10px;padding:8px 12px;border-radius:8px;background:rgba(34,197,94,.10);border:1px solid rgba(34,197,94,.4);color:#16a34a;font-size:13px}
+.conn-row{display:flex;flex-direction:column;gap:2px;padding:6px 8px;border-radius:6px;background:var(--bg-tertiary);margin-bottom:5px;font-size:12px}
+.conn-row.stuck{background:rgba(239,68,68,.10);border:1px solid rgba(239,68,68,.4)}
+.conn-ch{font-family:ui-monospace,monospace;color:var(--text-primary);word-break:break-all}
+.conn-meta{color:var(--text-muted)}
+.conn-meta b{color:var(--accent-red)}
+/* dumpsys input：设备行（含 Affine 缩放）+ 输入窗口清单 */
+.dev-row{padding:6px 8px;border-radius:6px;background:var(--bg-tertiary);margin-bottom:5px;border:1px solid var(--border)}
+.win-row{padding:8px 10px;border-radius:7px;background:var(--bg-tertiary);margin:6px 0;border:1px solid var(--border);font-size:12.5px;cursor:pointer;transition:border-color .15s,background .15s}
+.win-row:hover{border-color:var(--accent-blue);background:rgba(59,130,246,.08)}
+.win-row.focused{background:rgba(34,197,94,.10);border-color:rgba(34,197,94,.5)}
+.win-row.focused:hover{border-color:rgba(34,197,94,.8)}
+.win-detail-hint{margin-left:auto;font-size:11px;color:var(--accent-blue);flex-shrink:0;opacity:.75}
+.win-geo-svg{display:block;border-radius:8px;border:1px solid var(--border);margin:6px 0}
+.win-geo-legend{font-size:11.5px;color:var(--text-muted);display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.win-geo-legend .lg-frame{color:#3b82f6}
+.win-geo-legend .lg-touch{color:#22c55e}
+.win-geo-legend .lg-note{opacity:.7}
+.win-xref{margin-top:8px}
+.win-xref .mini-btn{font-size:12px;padding:4px 10px;border-radius:7px;border:1px solid var(--accent-blue);background:rgba(59,130,246,.1);color:var(--accent-blue);cursor:pointer}
+.win-xref .mini-btn:hover{background:rgba(59,130,246,.2)}
+.ev-raw-pre{background:var(--bg-tertiary);border:1px solid var(--border);border-radius:7px;padding:8px 10px;font-family:ui-monospace,monospace;font-size:11.5px;white-space:pre-wrap;color:var(--text-secondary)}
+.type-badge.window{background:rgba(168,85,247,.15);border-color:rgba(168,85,247,.45);color:#c084fc}
+.win-head{display:flex;align-items:center;gap:8px;margin-bottom:3px}
+.win-idx{font-family:ui-monospace,monospace;color:var(--text-muted);font-size:12px;flex-shrink:0}
+.win-name{color:var(--text-primary);font-weight:600;word-break:break-all;flex:1}
+.win-focus-tag{font-size:11px;padding:1px 8px;border-radius:10px;background:rgba(34,197,94,.18);color:#22c55e;flex-shrink:0}
+.win-meta{color:var(--text-muted);font-size:12px;line-height:1.6;word-break:break-all}
+.win-meta.muted{color:var(--text-muted)}
+.win-cfg{color:var(--text-secondary);font-size:12px;line-height:1.6;word-break:break-all;margin-top:2px}
+/* dumpsys input：可点击队列条目 + 解释按钮 + 事件详情表 */
+.q-item{display:flex;align-items:center;gap:10px;padding:6px 10px;margin:4px 0;border:1px solid var(--border);border-radius:7px;background:var(--bg-tertiary);cursor:pointer;font-size:12.5px}
+.q-item:hover{border-color:var(--accent-blue);background:rgba(59,130,246,.08)}
+.q-item .q-type{font-size:11px;padding:1px 7px;border-radius:10px;border:1px solid var(--border);color:var(--text-secondary);flex-shrink:0}
+.q-item .q-motion{background:rgba(59,130,246,.12);border-color:rgba(59,130,246,.4);color:#60a5fa}
+.q-item .q-focus{background:rgba(168,85,247,.12);border-color:rgba(168,85,247,.4);color:#c084fc}
+.q-item .q-key{background:rgba(234,179,8,.12);border-color:rgba(234,179,8,.4);color:#facc15}
+.q-item .q-sum{flex:1;color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.q-item .q-age{color:var(--text-muted);font-size:11px;flex-shrink:0}
+.queue-head{display:flex;align-items:center;justify-content:space-between}
+.q-doc-btn{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;margin-left:6px;font-size:11px;font-style:normal;border-radius:9px;border:1px solid var(--border-light);background:var(--bg-tertiary);color:var(--text-secondary);cursor:pointer;flex-shrink:0}
+.q-doc-btn:hover{color:var(--accent-blue);border-color:var(--accent-blue)}
+.kv-label .q-doc-btn{margin-left:4px}
+.ev-detail-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.ev-ctx{font-size:12px;color:var(--text-secondary)}
+.ev-age{font-size:12px;color:var(--text-muted);margin-bottom:8px}
+.ev-raw{margin-bottom:12px}
+.ev-raw pre{margin:4px 0 0;white-space:pre-wrap;word-break:break-all;font-size:11.5px;background:var(--bg-tertiary);border:1px solid var(--border);border-radius:6px;padding:8px;color:var(--text-secondary)}
+.ev-fields-title{margin:6px 0 4px}
+.ev-table{width:100%;border-collapse:collapse;font-size:12px}
+.ev-table th,.ev-table td{border:1px solid var(--border);padding:6px 8px;vertical-align:top;text-align:left}
+.ev-table th{background:var(--bg-tertiary);color:var(--text-secondary);font-weight:600;position:sticky;top:0}
+.ev-table .ev-k{color:var(--text-primary);font-weight:600;white-space:nowrap}
+.ev-k-zh{font-size:11px;color:var(--text-muted);font-weight:400;margin-top:2px}
+.ev-v{color:var(--text-primary)}
+.ev-v-dec{font-size:11px;color:var(--accent-green);margin-top:2px}
+.ev-d{color:var(--text-secondary);line-height:1.5}
+.doc-summary .doc-intro{font-size:12px;color:var(--text-secondary);line-height:1.6;margin-bottom:10px}
+.doc-item{padding:8px 0;border-top:1px solid var(--border)}
+.doc-item-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.doc-name{font-weight:600;color:var(--text-primary);font-size:12.5px}
+.doc-item-desc{font-size:12px;color:var(--text-secondary);line-height:1.5;margin-top:4px}
+.doc-sec{margin:10px 0}
+.doc-label{font-size:11px;color:var(--text-muted);margin-bottom:3px;font-weight:600}
+.doc-warn{color:#fca5a5}
+.doc-ok{color:#86efac}
+.doc-flow{font-family:monospace;font-size:11.5px;background:var(--bg-tertiary);border:1px solid var(--border);border-radius:6px;padding:8px;color:var(--text-secondary)}
+.type-badge.queue{background:rgba(59,130,246,.12);border-color:rgba(59,130,246,.4);color:#60a5fa}
+.type-badge.motion{background:rgba(59,130,246,.12);border-color:rgba(59,130,246,.4);color:#60a5fa}
+.type-badge.focus{background:rgba(168,85,247,.12);border-color:rgba(168,85,247,.4);color:#c084fc}
+.type-badge.key{background:rgba(234,179,8,.12);border-color:rgba(234,179,8,.4);color:#facc15}
+.q-block{margin:4px 0 0;padding:8px 10px;max-height:200px;overflow:auto;background:var(--bg-primary);border:1px solid var(--border);border-radius:6px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;line-height:1.5;color:var(--text-secondary);white-space:pre-wrap;word-break:break-all}
+.q-block:empty{display:none}
+.anr-box{margin-top:6px;padding:10px 12px;border-radius:8px;font-size:13px}
+.anr-box.ok{background:rgba(34,197,94,.10);border:1px solid rgba(34,197,94,.4);color:#16a34a}
+.anr-box.bad{background:rgba(239,68,68,.10);border:1px solid rgba(239,68,68,.45)}
+.anr-box.bad .kv-k{color:var(--text-secondary)}
+
+/* ===== 通用插件挂载容器（所有插件复用，具体业务样式由各插件自行 import） ===== */
+.plugin-target-check{display:inline-flex;align-items:center;gap:5px;color:var(--text-primary);font-size:12px;white-space:nowrap;cursor:pointer;user-select:none}
+.plugin-target-check input{flex:none;width:14px;height:14px;accent-color:var(--accent-blue);cursor:pointer}
+.plugin-toolbar{
+  display:flex;align-items:center;flex-wrap:wrap;gap:10px;
+  padding:8px 16px;background:var(--bg-secondary);border-bottom:1px solid var(--border);
+  flex-shrink:0;
+}
+.plugin-toolbar .plg-sel{
+  padding:4px 8px;border-radius:5px;border:1px solid var(--border-light);
+  background:var(--bg-tertiary);color:var(--text-primary);font-size:12px;max-width:340px;
+}
+.plugin-toolbar .plg-lbl{font-size:12px;color:var(--text-secondary);white-space:nowrap}
+.plugin-view{
+  position:relative;flex:1;min-width:0;overflow:auto;padding:16px 18px 40px;
+  display:flex;flex-direction:column;gap:14px;background:var(--bg-primary);
+}
+
+/* ============================== Misc ============================== */
+.empty-state{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  height:100%;color:var(--text-muted);gap:12px;
+}
+.empty-state .empty-icon{font-size:48px;opacity:.4}
+.empty-state .empty-text{font-size:14px;text-align:center;max-width:400px}
+.toast{
+  position:fixed;bottom:20px;left:50%;transform:translateX(-50%);
+  background:var(--bg-tertiary);
+  border:1px solid var(--border-light);
+  color:var(--text-primary);
+  padding:10px 20px;border-radius:var(--radius);
+  font-size:13px;
+  box-shadow:var(--shadow);
+  z-index:9999;
+  opacity:0;pointer-events:none;
+  transition:opacity .2s,transform .2s;
+}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.toast.error{border-color:var(--accent-red);color:var(--accent-red)}
+.toast.success{border-color:var(--accent-green);color:var(--accent-green)}
+
+/* Scrollbar */
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:var(--border);border-radius:4px}
+::-webkit-scrollbar-thumb:hover{background:var(--border-light)}
+
+/* Responsive */
+@media(max-width:900px){
+  .details-panel{width:300px}
+  .node-summary{max-width:150px}
+}
+@media(max-width:700px){
+  .details-panel{display:none}
+}
+
+/* Type badges — all container types (Android 9-16) */
+.type-badge.root{background:rgba(167,139,250,.15);color:#a78bfa;border:1px solid rgba(167,139,250,.4)}
+.type-badge.display{background:rgba(74,163,255,.15);color:#4aa3ff;border:1px solid rgba(74,163,255,.4)}
+.type-badge.displayarea{background:rgba(45,212,191,.15);color:#2dd4bf;border:1px solid rgba(45,212,191,.4)}
+.type-badge.taskdisplayarea{background:rgba(34,211,238,.15);color:#22d3ee;border:1px solid rgba(34,211,238,.4)}
+.type-badge.stack{background:rgba(129,140,248,.15);color:#818cf8;border:1px solid rgba(129,140,248,.4)}
+.type-badge.task{background:rgba(52,211,153,.15);color:#34d399;border:1px solid rgba(52,211,153,.4)}
+.type-badge.taskfragment{background:rgba(251,146,60,.15);color:#fb923c;border:1px solid rgba(251,146,60,.4)}
+.type-badge.activity{background:rgba(56,189,248,.15);color:#38bdf8;border:1px solid rgba(56,189,248,.4)}
+.type-badge.token{background:rgba(251,191,36,.15);color:#fbbf24;border:1px solid rgba(251,191,36,.4)}
+.type-badge.ime{background:rgba(244,114,182,.15);color:#f472b6;border:1px solid rgba(244,114,182,.4)}
+.type-badge.system{background:rgba(148,163,184,.15);color:#94a3b8;border:1px solid rgba(148,163,184,.4)}
+.type-badge.window{background:rgba(203,213,225,.15);color:#cbd5e1;border:1px solid rgba(203,213,225,.4)}
+.type-badge.other{background:rgba(232,121,249,.15);color:#e879f9;border:1px solid rgba(232,121,249,.4)}
+.stat-dot.root{background:#a78bfa}
+.stat-dot.display{background:#4aa3ff}
+.stat-dot.displayarea{background:#2dd4bf}
+.stat-dot.taskdisplayarea{background:#22d3ee}
+.stat-dot.stack{background:#818cf8}
+.stat-dot.task{background:#34d399}
+.stat-dot.taskfragment{background:#fb923c}
+.stat-dot.activity{background:#38bdf8}
+.stat-dot.token{background:#fbbf24}
+.stat-dot.ime{background:#f472b6}
+.stat-dot.system{background:#94a3b8}
+.stat-dot.window{background:#cbd5e1}
+.stat-dot.other{background:#e879f9}
+.source-bar{display:flex;align-items:center;gap:10px;padding:7px 16px;background:var(--panel,#161b22);border-bottom:1px solid var(--border,#30363d);position:sticky;top:0;z-index:40}
+.source-bar .ds-label{font-size:12px;color:var(--text-muted);font-weight:600;margin-right:2px}
+.source-bar .seg-btn{font-size:12px}
+.source-bar .ds-hint{font-size:11px;color:var(--text-muted)}
+/* ===== 数据源分组按钮 + 子项下拉菜单（多子项分组点击弹菜单；便于后续扩展） ===== */
+.seg-btn.ds-group{display:inline-flex;align-items:center;gap:4px}
+.seg-btn.ds-group .ds-caret{font-size:9px;opacity:.7;margin-left:1px}
+.seg-btn.ds-group .ds-sub{font-size:11px;font-weight:700;color:var(--accent-blue);background:rgba(88,166,255,.14);border-radius:5px;padding:1px 6px;margin-left:2px}
+.seg-btn.ds-group.active .ds-sub{color:#0d1117;background:var(--accent-blue)}
+.ds-menu{position:fixed;z-index:120;min-width:330px;max-width:min(470px,94vw);background:var(--panel,#161b22);border:1px solid var(--border,#30363d);border-radius:10px;box-shadow:0 14px 38px rgba(0,0,0,.5);padding:6px;display:none}
+.ds-menu.show{display:block}
+.ds-menu-head{display:flex;align-items:center;gap:7px;font-size:11px;font-weight:600;color:var(--text-muted);padding:6px 10px 7px;border-bottom:1px solid var(--border);margin-bottom:5px}
+.ds-menu-head code{font-size:10.5px;font-weight:600;color:var(--accent-blue);background:var(--bg-tertiary);border-radius:4px;padding:1px 5px}
+.ds-menu-item{display:block;width:100%;text-align:left;box-sizing:border-box;background:transparent;border:1px solid transparent;border-radius:8px;padding:7px 10px;cursor:pointer;transition:background .12s,border-color .12s}
+.ds-menu-item:hover{background:var(--bg-hover,rgba(88,166,255,.1));border-color:var(--border)}
+.ds-menu-item.active{background:rgba(88,166,255,.14);border-color:var(--accent-blue)}
+.ds-mi-top{display:flex;align-items:center;gap:6px}
+.ds-mi-label{font-size:12.5px;font-weight:700;color:var(--text-primary)}
+.ds-mi-cur{font-size:10.5px;font-weight:700;color:var(--accent-blue);border:1px solid var(--accent-blue);border-radius:5px;padding:0 5px}
+.ds-mi-cmd{display:block;font-size:10.5px;color:var(--accent-blue);margin-top:2px}
+.ds-mi-desc{display:block;font-size:11px;color:var(--text-muted);line-height:1.5;margin-top:3px}
+.ds-menu-foot{font-size:10.5px;color:var(--text-muted);line-height:1.5;padding:7px 10px 3px;border-top:1px solid var(--border);margin-top:5px}
+/* ===== dumpsys window 窗口图层视图 ===== */
+.win-root { padding: 18px; }
+.win-stack { display: flex; flex-direction: column; gap: 10px; max-width: 920px; margin: 0 auto; }
+.win-card {
+  display: flex; gap: 12px; align-items: stretch;
+  background: var(--bg-primary); border: 1px solid var(--border); border-left: 4px solid #8b949e;
+  border-radius: 8px; padding: 10px 12px; cursor: pointer; transition: background .15s, box-shadow .15s, transform .1s;
+}
+.win-card:hover { background: var(--bg-hover); box-shadow: 0 2px 10px rgba(0,0,0,.18); }
+.win-card.selected { border-color: var(--accent-blue); box-shadow: 0 0 0 2px rgba(88,166,255,.45); background: var(--bg-hover); }
+.win-card.focused { border-color: #e3b341; }
+.win-card.search-match { outline: 2px dashed #e3b341; }
+.win-card.search-current { outline: 2px solid #e3b341; }
+
+/* Windows 视图筛选条 */
+.win-filter-bar {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 8px 16px; background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-light);
+}
+.wf-label { font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.wf-group { display: flex; align-items: center; gap: 6px; }
+.wf-group-label { font-size: 12px; color: var(--text-secondary); }
+.wf-select {
+  font-size: 12px; color: var(--text-primary);
+  background: var(--bg-tertiary); border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm); padding: 3px 8px; cursor: pointer;
+}
+.wf-select:hover { border-color: var(--accent, #58a6ff); }
+.wf-count { font-size: 12px; color: var(--text-muted); margin-left: auto; font-family: var(--mono); }
+.wf-count.zero { color: #f85149; }
+.win-idx { flex: 0 0 auto; font-family: var(--mono); font-size: 12px; color: var(--text-secondary); padding-top: 2px; min-width: 30px; text-align: right; }
+.win-body { flex: 1 1 auto; min-width: 0; }
+.win-top { display: flex; align-items: center; gap: 8px; }
+.win-name { font-weight: 600; color: var(--text-primary); font-size: 13px; word-break: break-all; }
+.win-focus-star { font-size: 11px; color: #e3b341; font-weight: 700; background: rgba(227,179,65,.14); padding: 1px 6px; border-radius: 10px; }
+.win-badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 4px; }
+.type-badge { font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--border); color: var(--text-secondary); background: var(--bg-secondary); }
+.type-badge.off-ghost{color:#fbbf24;border-color:#fbbf24;background:rgba(251,191,36,.16)}
+.type-badge.off-leash{color:#a78bfa;border-color:#a78bfa;background:rgba(167,139,250,.16)}
+.type-badge.off-other{color:var(--text-secondary)}
+.type-badge.t-statusbar, .type-badge.t-navbar, .type-badge.t-system { color: #ffa657; border-color: rgba(255,166,87,.4); }
+.type-badge.t-ime { color: #d2a8ff; border-color: rgba(210,168,255,.4); }
+.type-badge.t-wallpaper { color: #db61a2; border-color: rgba(219,97,162,.4); }
+.type-badge.t-app { color: #58a6ff; border-color: rgba(88,166,255,.4); }
+.type-badge.t-dream { color: #79c0ff; border-color: rgba(121,192,255,.4); }
+.ds-badge { font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 10px; color: #0d1117; }
+.vis-badge { font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--border); color: var(--text-secondary); }
+.vis-badge.v-visible { color: #3fb950; border-color: rgba(63,185,80,.4); }
+.vis-badge.v-invisible, .vis-badge.v-gone { color: #8b949e; }
+.ty-badge { font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 10px; color: #58a6ff; border: 1px solid rgba(88,166,255,.45); background: rgba(88,166,255,.14); }
+.fmt-badge { font-size: 11px; padding: 1px 7px; border-radius: 10px; color: #3fb950; border: 1px solid rgba(63,185,80,.45); background: rgba(63,185,80,.14); }
+.win-typefmt { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 4px; }
+.win-meta { font-size: 11px; color: var(--text-secondary); font-family: var(--mono); word-break: break-all; }
+.win-alerts { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+.win-alert { font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 10px; line-height: 1.6; }
+.win-alert.bad { background: rgba(248, 81, 73, .16); color: #ff7b72; border: 1px solid rgba(248, 81, 73, .4); }
+.win-alert.warn { background: rgba(210, 153, 34, .16); color: #e3b341; border: 1px solid rgba(210, 153, 34, .4); }
+
+/* 右侧参数解释：5 态图例 + 参数速查 */
+.state-legend { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.state-row { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; }
+.state-dot { flex: 0 0 auto; width: 12px; height: 12px; border-radius: 50%; margin-top: 3px; }
+.state-name { flex: 0 0 168px; font-weight: 700; color: var(--text-primary); font-family: var(--mono); }
+.state-val { color: var(--text-secondary); font-weight: 400; }
+.state-desc { flex: 1 1 auto; color: var(--text-secondary); line-height: 1.5; }
+.state-row.clickable { cursor: pointer; border-radius: 6px; padding: 4px 6px; margin: -4px -6px; }
+.state-row.clickable:hover { background: var(--bg-hover); }
+.state-row.active { background: rgba(88,166,255,.12); box-shadow: inset 0 0 0 1px rgba(88,166,255,.4); }
+.state-hint { flex: 0 0 auto; align-self: center; margin-left: 8px; font-size: 10.5px; color: var(--text-muted); border: 1px solid var(--border); border-radius: 10px; padding: 0 7px; line-height: 1.7; }
+.state-row.active .state-hint { color: #58a6ff; border-color: rgba(88,166,255,.5); background: rgba(88,166,255,.14); }
+.win-card.ds-hl { box-shadow: 0 0 0 3px rgba(88,166,255,.85), 0 2px 10px rgba(0,0,0,.2); border-color: var(--accent-blue); background: rgba(88,166,255,.05); }
+.param-dict { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.dict-row { display: flex; gap: 8px; font-size: 12px; align-items: baseline; }
+.dict-key { flex: 0 0 150px; font-family: var(--mono); color: #79c0ff; }
+
+/* 属性行：英文键名 + 取值，点击行展开中文解释 */
+.attr-row { border-bottom: 1px solid var(--border-light); cursor: pointer; }
+.attr-row:hover { background: var(--bg-tertiary); }
+.attr-line { display: flex; align-items: baseline; gap: 8px; padding: 4px 8px; }
+.attr-key { flex: 0 0 168px; font-family: var(--mono); font-size: 12px; color: var(--text-primary); word-break: break-all; }
+.attr-val { flex: 1 1 auto; font-family: var(--mono); font-size: 12px; color: #79c0ff; word-break: break-all; }
+.attr-caret { flex: 0 0 auto; color: var(--text-secondary); transition: transform .15s; font-size: 10px; }
+.attr-row.open .attr-caret { transform: rotate(90deg); }
+.attr-explain { display: none; padding: 6px 8px 10px 176px; font-size: 12px; color: var(--text-secondary); line-height: 1.6; }
+.attr-row.open .attr-explain { display: block; }
+.attr-explain b { color: var(--text-primary); }
+.attr-row-raw .attr-key { color: var(--text-secondary); }
+.attr-unknown { color: var(--text-secondary); font-style: italic; }
+.dict-label { flex: 0 0 92px; color: var(--text-primary); font-weight: 600; }
+.dict-desc { flex: 1 1 auto; color: var(--text-secondary); line-height: 1.5; }
+.param-table { width: 100%; border-collapse: collapse; margin-top: 4px; font-size: 12px; }
+.param-table td { padding: 3px 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.param-table .pk { color: var(--text-primary); font-weight: 600; width: 140px; white-space: nowrap; }
+.param-table .pv { color: var(--text-secondary); }
+.param-table .pv code { font-family: var(--mono); color: #79c0ff; }
+.param-table tr.pdesc td { border-bottom: 1px dashed var(--border); color: var(--text-secondary); font-size: 11px; padding-top: 0; }
+.ds-sub { color: var(--text-secondary); font-size: 11px; }
+.tier-details { margin-top: 6px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.tier-details > summary { cursor: pointer; padding: 7px 10px; font-weight: 600; font-size: 12.5px; background: var(--bg-tertiary); color: var(--text-primary); user-select: none; }
+.tier-details > summary:hover { background: var(--bg-hover); }
+.tier-details[open] > summary { border-bottom: 1px solid var(--border); }
+.tier-details .param-table { margin-top: 0; }
+.tier-details .param-table td:first-child { padding-left: 10px; }
+.btn.small.active { background: var(--accent-red, #f85149); color: #fff; border-color: var(--accent-red, #f85149); }
+.wf-symptom-group { flex-wrap: wrap; }
+.wf-symptom.active { background: var(--accent-blue); color: #fff; border-color: var(--accent-blue); }
+.btn.tiny { font-size: 11px; padding: 1px 8px; border-radius: 10px; }
+.btn.ghost { background: transparent; border: 1px solid var(--border); color: var(--text-secondary); }
+.btn.ghost:hover { background: var(--bg-hover); color: var(--text-primary); }
+
+/* 症状速查指引卡 */
+.symptom-guide { background: rgba(88,166,255,.06); border: 1px solid rgba(88,166,255,.32); border-radius: 10px; padding: 10px 12px; }
+.symptom-guide .details-section-title { display: flex; align-items: center; gap: 8px; }
+.symptom-desc { font-size: 12px; color: var(--text-secondary); line-height: 1.55; margin: 4px 0 8px; }
+.symptom-block { margin-top: 7px; }
+.symptom-h { font-size: 11.5px; font-weight: 700; color: var(--text-primary); margin-bottom: 3px; }
+.symptom-h.symptom-ok { color: #3fb950; }
+.symptom-h.symptom-bad { color: #ff7b72; }
+.symptom-text { font-size: 12px; color: var(--text-secondary); line-height: 1.55; }
+.symptom-fields { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; }
+.symptom-field { font-family: var(--mono); font-size: 11px; color: #79c0ff; background: var(--bg-tertiary); border: 1px solid var(--border-light); border-radius: 6px; padding: 0 6px; }
+.symptom-field-label { font-size: 11.5px; color: var(--text-secondary); }
+
+/* 跨源关联线索卡 */
+.corr-guide { background: rgba(210,153,34,.05); border: 1px solid rgba(210,153,34,.28); border-radius: 10px; padding: 10px 12px; }
+.corr-item { margin-top: 8px; padding: 8px 10px; background: var(--bg-tertiary); border: 1px solid var(--border-light); border-radius: 8px; }
+.corr-item:first-of-type { margin-top: 4px; }
+.corr-head { font-size: 12.5px; font-weight: 700; color: var(--text-primary); }
+.corr-clue { font-size: 11.5px; color: var(--text-secondary); line-height: 1.55; margin: 4px 0 7px; }
+
+/* ===== adb 设备抓取（桥接） ===== */
+.adb-status {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 11px; color: var(--text-muted); margin-left: 2px;
+}
+.adb-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); flex: 0 0 auto; }
+.adb-dot.online { background: #3fb950; }
+.adb-dot.offline { background: #f85149; }
+.bridge-bootstrap{
+  display:flex;align-items:center;gap:14px;
+  padding:12px 16px;margin:0 0 12px 0;
+  background:rgba(248,81,73,0.10);
+  border:1px solid rgba(248,81,73,0.45);
+  border-radius:8px;color:var(--text);
+}
+.bridge-bootstrap-text{flex:1;line-height:1.5}
+.bridge-bootstrap-text strong{color:#ffa198}
+.bridge-bootstrap-sub{font-size:12px;color:var(--text-muted);margin-top:4px}
+.bridge-bootstrap code{background:var(--bg-secondary);padding:1px 6px;border-radius:4px;font-family:var(--mono)}
+
+.device-modal-mask {
+  position: fixed; inset: 0; background: rgba(0,0,0,.55);
+  display: none; align-items: center; justify-content: center; z-index: 9999;
+}
+.device-modal-mask.show { display: flex; }
+.device-modal {
+  width: 460px; max-width: 92vw; max-height: 80vh; overflow: auto;
+  background: var(--bg-secondary); border: 1px solid var(--border-light);
+  border-radius: var(--radius); box-shadow: 0 12px 40px rgba(0,0,0,.5); padding: 18px 20px;
+}
+.device-modal h3 { margin: 0 0 4px; font-size: 16px; color: var(--text-primary); }
+.device-modal .dm-sub { margin: 0 0 14px; font-size: 12px; color: var(--text-muted); }
+.info-btn { background: var(--bg-tertiary); border-color: var(--border-light); color: var(--text-secondary); }
+.info-btn:hover { border-color: var(--accent); color: var(--accent); }
+.persp-table { width: 100%; border-collapse: collapse; font-size: 12.5px; line-height: 1.5; table-layout: fixed; }
+.persp-table th, .persp-table td { border: 1px solid var(--border-light); padding: 8px 10px; text-align: left; vertical-align: top; word-wrap: break-word; overflow-wrap: break-word; }
+.persp-table th { background: var(--bg-tertiary); color: var(--text-primary); white-space: nowrap; }
+.persp-table td code { background: var(--bg-tertiary); padding: 1px 5px; border-radius: 4px; color: var(--accent); font-size: 12px; }
+.persp-table tr:nth-child(even) td { background: rgba(255,255,255,.02); }
+.persp-table b { color: var(--text-primary); }
+.modal-close { margin-top: 14px; text-align: right; }
+.device-row {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px; margin-bottom: 8px;
+  background: var(--bg-tertiary); border: 1px solid var(--border-light); border-radius: var(--radius-sm);
+}
+.device-row .dr-info { flex: 1 1 auto; min-width: 0; }
+.device-row .dr-serial { font-family: var(--mono); font-size: 13px; color: var(--text-primary); word-break: break-all; }
+.device-row .dr-meta { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+.device-state { font-size: 11px; padding: 1px 7px; border-radius: 10px; flex: 0 0 auto; }
+.device-state.device { background: rgba(63,185,80,.18); color: #3fb950; }
+.device-state.offline, .device-state.unauthorized { background: rgba(248,81,73,.18); color: #f85149; }
+.dm-empty { color: var(--text-muted); font-size: 13px; padding: 8px 2px; }
+.dm-net { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--border-light); }
+.dm-net h4 { margin: 0 0 6px; font-size: 13px; color: var(--text-primary); }
+.dm-net .dm-sub { margin: 0 0 10px; line-height: 1.55; }
+.dm-net code { background: var(--bg-primary); padding: 1px 5px; border-radius: 4px; font-family: var(--mono); }
+.dm-net-row { display: flex; gap: 8px; margin-bottom: 8px; }
+.dm-net-row input { flex: 1 1 auto; min-width: 0; padding: 5px 8px; border: 1px solid var(--border-light); border-radius: 5px; background: var(--bg-primary); color: var(--text-primary); font-size: 12.5px; font-family: var(--mono); }
+.dm-net-row input:focus { outline: none; border-color: var(--accent); }
+.dm-net-row .dm-net-code { flex: 0 0 110px; }
+.dm-net-msg { font-size: 12px; color: var(--text-muted); margin-top: 4px; white-space: pre-wrap; word-break: break-all; line-height: 1.5; }
+.dm-net-msg.ok { color: #3fb950; }
+.dm-net-msg.err { color: #f85149; }
+.dm-usb { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--border-light); }
+.dm-usb h4 { margin: 0 0 6px; font-size: 13px; color: var(--text-primary); }
+.dm-usb .dm-sub { margin: 0 0 10px; line-height: 1.55; }
+.usb-status-text { font-family: var(--mono); font-size: 12.5px; color: var(--accent); padding: 5px 8px; border: 1px dashed var(--border-light); border-radius: 5px; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usb-status-text.off { color: var(--text-muted); }
+
+
+/* ── Stack List 目的速览面板 ── */
+/* Stack List 画布化：不再是原生滚动容器。
+   旧版 `overflow:auto; height:100%` 会与 panX/panY 的 transform 平移语义冲突 ——
+   拖拽变成"搬动一个带滚动条的框"，内容不跟随滚动、滚动条还杵在右边。
+   改为内容自然撑开（height:auto）、不裁剪，由画布变换平移查看：
+   拖拽平移 / 滚轮缩放 / 重置布局，交互与 window 树视图一致。 */
+.diagram-root.stacklist-root { display: block; padding: 18px; overflow: visible; box-sizing: border-box; }
+.diagram-root.stacklist-root > .stack-overview,
+.diagram-root.stacklist-root > .stack-note,
+.diagram-root.stacklist-root > .stack-card { max-width: 1120px; }
+.stack-overview { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 18px; }
+.ov-stat { background: var(--bg-tertiary); border: 1px solid var(--border-light); border-radius: var(--radius-sm); padding: 10px 16px; min-width: 92px; text-align: center; }
+.ov-num { display: block; font-size: 20px; font-weight: 700; color: var(--accent); line-height: 1.2; }
+.ov-label { display: block; font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+.stack-card { background: var(--bg-secondary); border: 1px solid var(--border-light); border-radius: var(--radius); margin-bottom: 14px; overflow: hidden; cursor: pointer; }
+.stack-card-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: var(--bg-tertiary); border-bottom: 1px solid var(--border-light); flex-wrap: wrap; }
+.stack-id { font-weight: 700; color: var(--text-primary); font-size: 14px; }
+.stack-mode { font-size: 11px; padding: 2px 9px; border-radius: 10px; font-weight: 600; }
+.stack-mode.full { background: rgba(63,185,80,.18); color: #3fb950; }
+.stack-mode.split { background: rgba(88,166,255,.18); color: #58a6ff; }
+.stack-mode.pip { background: rgba(218,145,54,.22); color: #d9923a; }
+.stack-mode.unk { background: rgba(139,148,158,.18); color: #8b949e; }
+.stack-mode.fg { background: rgba(218,145,54,.22); color: #d9923a; border: 1px solid rgba(218,145,54,.5); }
+.stack-type { font-size: 11px; padding: 2px 9px; border-radius: 10px; font-weight: 600; background: rgba(88,166,255,.16); color: #58a6ff; }
+.stack-note { font-size: 11.5px; color: var(--text-muted); margin: -6px 0 14px; line-height: 1.5; }
+.stack-card.fg { border-color: rgba(218,145,54,.5); }
+.stack-card.sl-selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.stack-task.sl-selected { background: var(--bg-tertiary); border-color: var(--accent); }
+.ov-num-sm { font-size: 13px !important; padding-top: 5px; }
+.stack-meta { font-size: 11px; color: var(--text-muted); font-family: var(--mono); margin-left: auto; }
+.stack-tasks { padding: 6px 10px; }
+.stack-task { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--radius-sm); cursor: pointer; border: 1px solid transparent; }
+.stack-task:hover { background: var(--bg-tertiary); border-color: var(--accent); }
+.stack-task.empty { color: var(--text-muted); cursor: default; font-style: italic; }
+.st-pkg { font-family: var(--mono); font-size: 13px; color: var(--text-primary); flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-badge { font-size: 10px; padding: 1px 7px; border-radius: 9px; flex: 0 0 auto; }
+.st-badge.vis { background: rgba(63,185,80,.18); color: #3fb950; }
+.st-badge.inv { background: rgba(139,148,158,.18); color: #8b949e; }
+.st-badge.empty { background: rgba(139,148,158,.14); color: #8b949e; font-style: italic; }
+/* ── Activities 排查洞察 ── */
+.insight-section { border-left: 3px solid var(--accent); }
+.insight-summary { font-size: 12.5px; color: var(--text-secondary); margin-bottom: 8px; }
+.insight-anoms { display: flex; flex-direction: column; gap: 6px; }
+.insight-anom { font-size: 12.5px; color: #f87171; background: rgba(248,81,73,.10); border: 1px solid rgba(248,81,73,.35); border-radius: var(--radius-sm); padding: 7px 10px; line-height: 1.5; }
+.insight-ok { font-size: 12.5px; color: #3fb950; }
+.insight-tbl { width: 100%; border-collapse: collapse; font-size: 11.5px; margin-top: 8px; }
+.insight-tbl th, .insight-tbl td { border: 1px solid var(--border-light); padding: 5px 7px; text-align: left; vertical-align: top; }
+.insight-tbl th { background: var(--bg-tertiary); color: var(--text-primary); white-space: nowrap; }
+.insight-tbl td code { background: var(--bg-tertiary); padding: 1px 4px; border-radius: 4px; color: var(--accent); }
+
+/* ── Activities 状态诊断浮层（画布上方，可折叠）── */
+.acts-diag { position: absolute; top: 12px; left: 12px; width: min(640px, calc(100% - 24px)); max-height: 52%; overflow: auto; background: var(--bg-secondary); border: 1px solid var(--border-light); border-radius: var(--radius); box-shadow: 0 4px 18px rgba(0,0,0,.28); z-index: 30; font-size: 12px; }
+.acts-diag.collapsed .ad-body { display: none; }
+.acts-diag .ad-head { position: sticky; top: 0; display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--bg-tertiary); border-bottom: 1px solid var(--border-light); cursor: pointer; z-index: 1; }
+.acts-diag .ad-title { font-weight: 700; color: var(--text-primary); font-size: 13px; }
+.acts-diag .ad-scope { font-family: var(--mono); font-size: 11px; color: var(--text-muted); }
+.acts-diag .ad-counts { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+.acts-diag .ad-c { font-size: 11px; padding: 1px 8px; border-radius: 9px; }
+.acts-diag .ad-c.bad { background: rgba(248,81,73,.18); color: #f85149; }
+.acts-diag .ad-c.warn { background: rgba(210,153,34,.20); color: #d29922; }
+.acts-diag .ad-c.env { background: rgba(139,148,158,.20); color: #9aa4b1; }
+.acts-diag .ad-c.info { background: rgba(88,166,255,.16); color: #58a6ff; }
+.acts-diag .ad-c.ok { background: rgba(63,185,80,.18); color: #3fb950; }
+.acts-diag .ad-toggle { font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+.acts-diag .ad-toggle::after { content: '收起 ▲'; }
+.acts-diag.collapsed .ad-toggle::after { content: '展开 ▼'; }
+.acts-diag .ad-collapsed-hint { display: none; color: var(--text-muted); font-size: 11px; }
+.acts-diag.collapsed .ad-collapsed-hint { display: inline; }
+.acts-diag .ad-body { padding: 10px 12px 12px; }
+.acts-diag .ad-env { margin-bottom: 8px; line-height: 1.7; }
+.acts-diag .ad-chip { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 9px; margin-right: 5px; }
+.acts-diag .ad-chip.bad { background: rgba(248,81,73,.18); color: #f85149; }
+.acts-diag .ad-chip.warn { background: rgba(210,153,34,.20); color: #d29922; }
+.acts-diag .ad-chip.ok { background: rgba(63,185,80,.18); color: #3fb950; }
+.acts-diag .ad-dim { color: var(--text-muted); font-size: 11px; }
+.acts-diag .ad-anchors { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 6px; margin-bottom: 8px; }
+.acts-diag .ad-anchor { background: var(--bg-tertiary); border: 1px solid var(--border-light); border-radius: var(--radius-sm); padding: 6px 9px; min-width: 0; }
+.acts-diag .ad-ak { font-size: 10.5px; color: var(--text-muted); font-family: var(--mono); }
+.acts-diag .ad-av { font-size: 12px; color: var(--text-primary); word-break: break-all; overflow-wrap: anywhere; max-height: 3.6em; overflow: hidden; }
+.acts-diag .ad-av.clamp { cursor: pointer; }
+.acts-diag .ad-av.expanded { max-height: none; }
+.acts-diag .ad-av.resumed { color: #3fb950; }
+.acts-diag .ad-av.focused { color: #d29922; }
+.acts-diag .ad-sum { font-size: 11.5px; color: var(--text-secondary); margin-bottom: 8px; }
+.acts-diag .ad-caps { font-size: 11px; color: var(--text-secondary); margin-bottom: 7px; display: flex; flex-wrap: wrap; gap: 3px; align-items: center; line-height: 1.5; }
+.acts-diag .ad-cap { font-size: 10px; padding: 0 5px; border-radius: 7px; border: 1px solid var(--border-light); font-family: var(--mono); cursor: help; }
+.acts-diag .ad-cap.on { color: #3fb950; border-color: rgba(63,185,80,.45); background: rgba(63,185,80,.08); }
+.acts-diag .ad-cap.off { color: var(--text-muted); opacity: .5; }
+.acts-diag .ad-group { margin-bottom: 9px; }
+.acts-diag .ad-gtitle { font-size: 12px; font-weight: 700; color: var(--text-primary); margin-bottom: 5px; }
+.acts-diag .ad-item { border-left: 3px solid var(--border-light); background: var(--bg-tertiary); border-radius: var(--radius-sm); padding: 6px 10px; margin-bottom: 5px; }
+.acts-diag .ad-item.bad { border-left-color: #f85149; background: rgba(248,81,73,.08); }
+.acts-diag .ad-item.warn { border-left-color: #d29922; background: rgba(210,153,34,.08); }
+.acts-diag .ad-item.info { border-left-color: #58a6ff; background: rgba(88,166,255,.06); }
+.acts-diag .ad-item.env { border-left-color: #8b949e; background: rgba(139,148,158,.08); }
+.acts-diag .ad-it { font-size: 12px; font-weight: 600; color: var(--text-primary); }
+.acts-diag .ad-id { font-size: 11.5px; color: var(--text-secondary); line-height: 1.6; margin-top: 2px; word-break: break-word; }
+.acts-diag .ad-envnote { font-size: 11px; color: #9aa4b1; margin-top: 3px; font-style: italic; }
+.acts-diag .ad-links { margin-top: 4px; display: flex; gap: 6px; flex-wrap: wrap; }
+.acts-diag .ad-link { font-size: 11px; padding: 1px 8px; border-radius: 9px; border: 1px solid var(--border-light); color: var(--accent); cursor: pointer; }
+.acts-diag .ad-link:hover { background: var(--bg-secondary); }
+.acts-diag .ad-foot { font-size: 11px; color: var(--text-muted); border-top: 1px solid var(--border-light); padding-top: 7px; margin-top: 4px; line-height: 1.6; }
+.ins-dim { color: var(--text-muted); font-size: 10.5px; }
+
+</style>
+</head>
+<body>
+
+<!-- Header -->
+<header class="app-header">
+  <h1><span class="icon">📱</span> Dumpsys Activity Containers Visualizer</h1>
+  <span class="version-badge">Android 9 – 16</span>
+  <span class="version-badge app-version" id="app-version-badge">v1.37</span>
+  <div class="spacer"></div>
+  <span class="header-info" id="header-info"></span>
+</header>
+
+<!-- 数据源常驻切换条（加载数据前即可见）：由 JS 的 DATA_SOURCE_GROUPS 渲染
+     多子项分组 → 点击按钮弹出子项菜单；单项 → 点击直接切换 -->
+<div class="source-bar" id="source-bar"></div>
+
+<!-- Input Panel -->
+<div class="input-panel" id="input-panel">
+  <div class="bridge-bootstrap" id="bridge-bootstrap" style="display:none">
+    <div class="bridge-bootstrap-text">
+        <strong>📡 「从设备抓取」需要 adb 桥接服务运行中</strong>
+      <div class="bridge-bootstrap-sub">
+        本地使用：执行 <code>bash start-tool.sh</code>（或双击 <code>start-tool.bat</code>），保持终端开着；远程部署：确认服务器上的容器已启动（<code>pg-docker compose up -d</code>），然后刷新页面重试。
+      </div>
+    </div>
+    <button class="btn" onclick="hideBridgeBootstrap()">知道了</button>
+  </div>
+  <div class="input-head">
+    <span class="input-title">📥 输入 dumpsys 数据</span>
+    <span class="adb-status" id="adb-status" title="adb 桥接服务状态"><span class="adb-dot" id="adb-dot"></span><span id="adb-status-text">adb 桥接</span></span>
+    <button class="btn" id="input-toggle-btn" onclick="toggleInputPanel()" title="收起 / 展开输入框">▲ 收起</button>
+  </div>
+  <div class="input-body" id="input-body">
+    <div class="view-target-box" id="view-target-box" style="display:none">
+      <label for="view-target-input">🎯 目标 Activity（可选）</label>
+      <input type="text" id="view-target-input" placeholder="留空 = 前台(top)；填入如 com.example/.MainActivity 即指定该 Activity" autocomplete="off" spellcheck="false" />
+      <span class="view-target-hint" id="view-target-hint"></span>
+    </div>
+    <!-- 通用插件目标参数条：由 PluginHost 按当前激活插件的 targetFields 声明动态渲染 -->
+    <div class="view-target-box" id="plugin-target-box" style="display:none"></div>
+    <textarea id="input-textarea" placeholder="在此粘贴 dumpsys activity containers 输出...&#10;&#10;使用方法：&#10;1. 先选择「目标 Android 版本」（仅影响解析策略，不会加载数据）&#10;2. 在 Android 设备上执行 adb shell dumpsys activity containers&#10;3. 复制完整输出粘贴到上方文本框&#10;4. 点击「解析」按钮&#10;&#10;也可以先选择版本，再点「加载示例数据」快速体验"></textarea>
+    <div class="input-actions">
+      <button class="btn primary" onclick="parseInput()">🔍 解析</button>
+      <select class="btn" id="target-version" onchange="onTargetVersionChange(this.value)" title="选择目标 Android 版本，仅影响解析策略，不会加载示例数据">
+        <option value="">🤖 目标 Android 版本</option>
+      </select>
+      <script>
+      window.VERSION_SUPPORT = {
+        amstack: { min: 9, note: "A9–A10 容器头为 Stack id=N（A9 可能无 configuration 行）；A11+ 改名为 RootTask id=N" },
+        activities: { min: 9, note: "A9-A10 由 AMS 提供（Stack #N + TaskRecord{}）；A10 起 ATMS；A12 起无 Stack 头；A13 起 Hist 双空格" },
+        containers: { min: 10, note: "WindowContainer 统一树自 Android 10（Q）起" },
+        windowcontainers: { min: 10, note: "WMS WindowContainer 树自 Android 10（Q）起" },
+        window: { min: 9, note: "Android 9 起 WindowState/mDrawState 格式稳定" },
+        viewtop: { min: 9, note: "dumpsys activity top 各版本 View 树格式稳定（class{hash 9+8 位标志位 bounds}）；指定包名/类名时用 dumpsys activity <component>，后者可能含多个 View Hierarchy 段（一个 Activity 一段）" },
+        surfaceflinger: { min: 9, note: "HWC 预览 A9+；层级树 A14+" },
+        input: { min: 12, note: "Android 12+ 起 Input Dispatcher State 格式稳定（FocusedWindows/FocusedApplications/Connections/InboundQueue 等）；A9–A11 字段命名不同、暂未适配" },
+        display: { min: 9, note: "dumpsys window displays 各版本字段相近（分辨率/DPI/旋转/状态栏导航栏/挖孔屏/圆角）；当前以 A14 单屏真实样例校准，多屏与灭屏/唤醒场景待真实数据补充" }
+      };
+      window.VERSION_LIST = [
+        { v: 9, label: "Android 9.0 (Pie)" },
+        { v: 10, label: "Android 10 (Q)" },
+        { v: 11, label: "Android 11 (R)" },
+        { v: 12, label: "Android 12 (S)" },
+        { v: 13, label: "Android 13 (Tiramisu)" },
+        { v: 14, label: "Android 14 (UpsideDownCake)" },
+        { v: 15, label: "Android 15 (VanillaIceCream)" },
+        { v: 16, label: "Android 16 (Baklava)" }
+      ];
+      window.refreshVersionOptions = function() {
+        const sel = document.getElementById("target-version");
+        if (!sel) return;
+        const info = window.VERSION_SUPPORT[dataSource] || window.VERSION_SUPPORT["containers"];
+        const prev = sel.value;
+        while (sel.options.length > 1) sel.remove(1);
+        let selectedSet = false;
+        for (const o of window.VERSION_LIST) {
+          if (o.v < info.min) continue;
+          const opt = document.createElement("option");
+          opt.value = String(o.v);
+          opt.textContent = o.label;
+          if (String(o.v) === prev) { opt.selected = true; selectedSet = true; }
+          sel.appendChild(opt);
+        }
+        if (!selectedSet && sel.options.length > 1) {
+          sel.options[1].selected = true;
+        }
+      };
+      </script>
+      <button class="btn" id="load-sample-btn" onclick="loadSelectedSample()" title="根据上方选择的目标版本加载示例 dumpsys 数据">📋 加载示例数据</button>
+      <button class="btn" id="grab-device-btn" onclick="grabFromDevice()" title="通过 adb 桥接从设备抓取当前数据源的 dumpsys（containers→activity containers / activities→activity activities / windowcontainers→window containers / SurfaceFlinger→SurfaceFlinger / windows→window windows）。多设备会弹出选择。桥接由 start-tool.sh 启动。">📡 从设备抓取</button>
+      <button class="btn" id="usb-direct-btn" onclick="webusbConnect()" title="通过 WebUSB 在浏览器内直接连接 USB 设备（无需桥接/adb server）。需要 Chrome/Edge + HTTPS（或 localhost、Chrome 启动参数放行的内网 HTTP）。">🔌 USB 直连</button>
+      <label class="file-label">
+        📁 导入文件
+        <input type="file" accept=".txt,.log" onchange="handleFileImport(event)">
+      </label>
+      <div class="spacer" style="flex:1"></div>
+      <button class="btn" onclick="clearAll()">🗑 清除</button>
+    </div>
+  </div>
+</div>
+
+<!-- Viz Panel -->
+<div class="viz-panel" id="viz-panel">
+
+  <!-- Toolbar -->
+  <div class="viz-toolbar">
+    <div class="toolbar-separator"></div>
+    <div class="view-switch">
+      <button class="seg-btn active" id="view-window" onclick="switchView('window')" title="窗口层级树（WindowContainer / Activity 层级）">🪟 窗口层级树</button>
+      <button class="seg-btn" id="view-hwc" onclick="switchView('hwc')" title="HWC 合成预览：把合成图层按硬件合成（Hardware Composer）顺序堆叠成屏幕画面，直观看显示层级与合成方式">🖥 HWC 合成预览</button>
+      <button class="seg-btn" id="view-sftree" onclick="switchView('sf-tree')" title="SurfaceFlinger 层级树（Layer Hierarchy）：包括 Display / Task / Activity / 壁纸 / 状态栏等完整窗口与图层层级。AOSP 自 Android 14 起整合为树形 Layer Hierarchy 段；Android 12/13 为分散旧格式（层级信息在 TimeStats miniDump 段、靠 parent= 字段重建父子），本工具均已适配">🌳 层级树</button>
+      <button class="seg-btn" id="view-sfoff" onclick="switchView('sf-offscreen')" title="SurfaceFlinger 离屏层级树（Offscreen Hierarchy，Android 14+）：仅含当前未上屏的 Activity / 过渡 leash 等离屏图层。与 Layer Hierarchy 同为树形语法，本工具已适配；Android 12/13 旧格式无此段">🌑 离屏层级</button>
+      <button class="seg-btn" id="view-vsync" onclick="switchView('vsyncpanel')" title="VSync 调度与时序（与上面三个视图同出一份 dumpsys SurfaceFlinger）：硬件 vsync 开关状态、app·appSf·sf 三信号 workDuration·readyDuration 时间预算、VsyncController/VSyncTracker/Timer 字段与字段矛盾自动体检">⏱ VSync</button>
+      <button class="seg-btn" id="view-windowlist" onclick="switchView('windowlist')" title="dumpsys window 窗口图层：按 Z 序堆叠每个 Window，标注 5 种 mDrawState 绘制状态与关键参数（点击窗口看参数解释）" style="display:none">🪟 窗口图层</button>
+      <span class="view-hint" id="view-hint" style="display:none">链序 = Z 序（上=顶层）</span>
+    </div>
+    <div class="toolbar-separator"></div>
+    <div class="search-box">
+      <span class="search-icon">🔍</span>
+      <input type="text" id="search-input" placeholder="搜索容器名称、包名、属性..." oninput="handleSearch(this.value)" onkeydown="onSearchKey(event)">
+      <span class="search-nav" id="search-nav">
+        <button type="button" title="上一个匹配 (Shift+Enter)" onclick="gotoSearchMatch(-1)">‹</button>
+        <span class="search-pos" id="search-pos">0/0</span>
+        <button type="button" title="下一个匹配 (Enter)" onclick="gotoSearchMatch(1)">›</button>
+      </span>
+    </div>
+    <div class="toolbar-separator"></div>
+    <button class="btn small" id="tb-expand" onclick="expandAll()">展开全部</button>
+    <button class="btn small" id="tb-collapse" onclick="collapseAll()">折叠全部</button>
+    <button class="btn small" id="tb-resumed" onclick="findResumedActivity()" title="Resumed = 当前前台、可见且拥有焦点的 Activity（正在与用户交互的界面）。点击定位它。">⚡ 定位 Resumed</button>
+    <button class="btn small hidden" id="tb-focus" onclick="findFocusedWindow()" title="定位当前焦点窗口：HWC 表格中标记 [Focused] 的图层即当前拥有输入焦点的窗口；若无标记则按最高 Z 的应用窗口推算。">🎯 定位焦点窗口</button>
+    <div class="toolbar-separator"></div>
+    <button class="btn small" onclick="resetLayout()">🔄 重置布局</button>
+    <div class="toolbar-separator" id="sf-align-sep" style="display:none"></div>
+    <label class="align-toggle" id="sf-align-box" style="display:none" title="以 container 形式展示：SF 的 Layer Hierarchy 与 dumpsys activity containers 是同一棵容器树（Display / Leaf / HideDisplayCutout / OneHanded / AppZoomOut / WindowedMagnification / DefaultTaskDisplayArea / Task / ActivityRecord / WindowToken 等一一对应）。勾选后只保留这些容器层级与窗口，把每个窗口被 SF 额外拆出的子 surface（InputSink / Dim / wrapper / leash）折叠进窗口节点（详情显示「N 个 SF 图层」），并去掉 containers 里没有的辅助层（Input/Display/Accessibility Overlays）。结果树与 containers 树完全一致；不勾选则保留 SF 原始子 layer 与辅助层，主干与 containers 一致。">
+      <input type="checkbox" id="sf-align" onchange="toggleSfAlign(this.checked)">
+      <span>以 container 形式展示</span>
+    </label>
+    <button class="btn small" id="tb-export-img" onclick="exportImage()">🖼 导出图片</button>
+    <button class="btn small" id="tb-export-json" onclick="exportJSON()">⬇ 导出 JSON</button>
+    <button class="btn small" onclick="toggleInputPanel()">✎ 重新输入</button>
+    <div class="toolbar-separator"></div>
+    <div class="zoom-box" title="滚轮缩放（以光标为中心）">
+      <button class="btn small zoom-btn" onclick="zoomOut()" title="缩小">－</button>
+      <span class="zoom-val" id="zoom-val">100%</span>
+      <button class="btn small zoom-btn" onclick="zoomIn()" title="放大">＋</button>
+      <button class="btn small zoom-btn" onclick="resetZoom()" title="重置缩放 / 适配">⤢</button>
+    </div>
+    <div class="hwc-gap-box hidden" id="hwc-gap-box" title="调整层叠卡片间距">
+      <span>层间距</span>
+      <input type="range" id="hwc-gap" min="14" max="80" value="32" oninput="updateHwcGap(this.value)">
+      <span id="hwc-gap-val">32</span>
+    </div>
+    <div class="hwc-toggle hidden" id="hwc-toggle-box">
+      <button class="seg-btn" id="hwc-main-btn" title="切换显示「主要图层」（排除装饰性 overlay）/「全部图层」（含装饰层）" onclick="toggleHwcMain()">🎯 主要图层</button>
+      <button class="seg-btn" id="hwc-screen-btn" title="显示/隐藏屏幕占位浮层" onclick="toggleHwcScreen()">📱 屏幕占位</button>
+      <button class="seg-btn" id="hwc-legend-btn" title="显示/隐藏图例浮层" onclick="toggleHwcLegend()">🏷 图例</button>
+      <button class="seg-btn" title="适配窗口，显示全部图层" onclick="fitToView()">⤢ 适配</button>
+    </div>
+  </div>
+
+  <!-- View Top 专属工具条（仅 viewtop 数据源显示） -->
+  <div class="vt-toolbar" id="vt-toolbar" style="display:none">
+    <span class="vt-mode-switch">
+      <button class="seg-btn active" id="vt-mode-outline" onclick="setVtViewMode('outline')">🌳 大纲</button>
+      <button class="seg-btn" id="vt-mode-focus" onclick="setVtViewMode('focus')">🎯 聚焦</button>
+    </span>
+    <span class="vt-controls" id="vt-controls-outline">
+      <span class="search-icon">🔍</span>
+      <input type="text" id="vt-filter-input" placeholder="筛选类名 / 资源 id / tag..." oninput="applyVtFilter(this.value)">
+      <button class="btn small" onclick="expandAllVt()">展开全部</button>
+      <button class="btn small" onclick="collapseAllVt()">折叠全部</button>
+      <button class="btn small" onclick="toggleInputPanel()">✎ 重新输入</button>
+    </span>
+    <span class="vt-controls" id="vt-controls-focus" style="display:none">
+      <select id="vt-focus-task" class="vt-task-select" onchange="vtFocusSelectTask(this.selectedIndex)" title="切换 Task"></select>
+      <button class="btn small" onclick="vtFocusReset()">⤺ 返回根</button>
+    </span>
+  </div>
+
+  <!-- Input 视图专属工具条（仅 input 数据源显示） -->
+  <div class="input-toolbar" id="input-toolbar" style="display:none">
+    <span class="it-title">🎮 输入分发状态</span>
+    <span class="spacer"></span>
+    <button class="btn small" onclick="toggleInputPanel()">✎ 重新输入</button>
+  </div>
+
+  <!-- 通用插件专属工具条（由当前激活插件按需渲染） -->
+  <div class="plugin-toolbar" id="plugin-toolbar" style="display:none"></div>
+
+  <!-- Windows 视图筛选条（仅窗口图层视图显示） -->
+  <div class="win-filter-bar" id="win-filter-bar" style="display:none">
+    <span class="wf-label">🔎 筛选</span>
+    <span class="wf-group">
+      <span class="wf-group-label">可见性</span>
+      <select id="wf-vis" class="wf-select" onchange="onWinVisFilter(this.value)" title="按 View 可见性（mViewVisibility）筛选：VISIBLE 可见 / INVISIBLE 占位不可见 / GONE 不占位已移除">
+        <option value="all">全部</option>
+        <option value="VISIBLE">可见 (VISIBLE)</option>
+        <option value="INVISIBLE">不可见 (INVISIBLE)</option>
+        <option value="GONE">已移除 (GONE)</option>
+      </select>
+    </span>
+    <span class="wf-group">
+      <span class="wf-group-label">绘制状态</span>
+      <select id="wf-draw" class="wf-select" onchange="onWinDrawFilter(this.value)" title="按 WindowStateAnimator.mDrawState 绘制状态筛选（见右侧 5 态图例）">
+        <option value="all">全部</option>
+        <option value="NO_SURFACE">NO_SURFACE</option>
+        <option value="DRAW_PENDING">DRAW_PENDING</option>
+        <option value="COMMIT_DRAW_PENDING">COMMIT_DRAW_PENDING</option>
+        <option value="READY_TO_SHOW">READY_TO_SHOW</option>
+        <option value="HAS_DRAWN">HAS_DRAWN</option>
+      </select>
+    </span>
+    <span class="wf-group wf-symptom-group">
+      <span class="wf-group-label">症状速查</span>
+      <button class="btn small wf-symptom" data-key="white_screen" onclick="onWinSymptom('white_screen')" title="白屏/未上屏排查指引">🖼️ 白屏</button>
+      <button class="btn small wf-symptom" data-key="ime_cover" onclick="onWinSymptom('ime_cover')" title="输入法遮挡输入框排查指引">⌨️ IME遮挡</button>
+      <button class="btn small wf-symptom" data-key="overlap" onclick="onWinSymptom('overlap')" title="窗口重叠/错乱排查指引">🧱 重叠</button>
+      <button class="btn small wf-symptom" data-key="touch" onclick="onWinSymptom('touch')" title="点不准/点了没反应排查指引">👆 点不准</button>
+      <button class="btn small wf-symptom" data-key="multi_display" onclick="onWinSymptom('multi_display')" title="多屏/投屏异常排查指引">🖥️ 多屏</button>
+    </span>
+    <span class="wf-count" id="wf-count"></span>
+    <button class="btn small" id="wf-clear" onclick="resetWinFilter()">清除筛选</button>
+    <button class="btn small" id="wf-focus" onclick="toggleWinFocus()" title="排查聚焦：打开只显示🔴核心属性，辅助/噪声字段折叠，快速定位问题窗口">排查聚焦</button>
+  </div>
+
+  <!-- Main Content -->
+  <div class="main-content">
+    <div class="tree-panel" id="tree-panel">
+      <div class="empty-state" id="empty-state">
+        <div class="empty-icon">🌳</div>
+        <div class="empty-text">解析数据后将在此显示容器树形结构<br>点击节点查看详细信息</div>
+      </div>
+      <div class="tree-root" id="tree-root" style="display:none"></div>
+      <div class="vt-outline" id="vt-outline" style="display:none"></div>
+      <div class="vt-focus" id="vt-focus" style="display:none"></div>
+      <div class="hwc-overlays" id="hwc-overlays"></div>
+      <div class="acts-diag" id="acts-diag" style="display:none"></div>
+    </div>
+    <!-- dumpsys input 排障面板（独立视图，非画布树） -->
+    <div class="input-view" id="input-view" style="display:none"></div>
+    <!-- 通用插件视图挂载容器（所有插件复用，按当前激活插件动态渲染） -->
+    <div class="plugin-view" id="plugin-view" style="display:none"></div>
+    <div class="vsync-view" id="vsync-view" style="display:none"></div>
+    <div class="details-panel empty" id="details-panel">
+      <div class="details-header">
+        <span class="details-title" id="details-title">详情 / 解释</span>
+        <button class="details-collapse" id="details-collapse" title="隐藏面板" aria-label="隐藏面板">⟩</button>
+      </div>
+      <div class="details-placeholder">← 点击左侧节点查看详情</div>
+      <div class="details-content" id="details-content"></div>
+      <div class="panel-resizer" id="panel-resizer" title="拖动调整宽度"></div>
+    </div>
+    <div class="panel-reopen" id="panel-reopen" title="展开详情面板" aria-label="展开详情面板">⟨</div>
+  </div>
+
+  <!-- Stats Bar -->
+    <div class="stats-bar" id="stats-bar" style="display:none">
+    <div class="stat-item"><span class="stat-dot display"></span><span class="stat-label" id="lbl-display">Display</span> <span class="stat-val" id="stat-display">0</span></div>
+    <div class="stat-item"><span class="stat-dot taskdisplayarea"></span><span class="stat-label" id="lbl-taskdisplayarea">TaskDisplayArea</span> <span class="stat-val" id="stat-taskdisplayarea">0</span></div>
+    <div class="stat-item"><span class="stat-dot task"></span><span class="stat-label" id="lbl-task">Task</span> <span class="stat-val" id="stat-task">0</span></div>
+    <div class="stat-item"><span class="stat-dot taskfragment"></span><span class="stat-label" id="lbl-taskfragment">TaskFragment</span> <span class="stat-val" id="stat-taskfragment">0</span></div>
+    <div class="stat-item"><span class="stat-dot activity"></span><span class="stat-label" id="lbl-activity">Activity</span> <span class="stat-val" id="stat-activity">0</span></div>
+    <div class="stat-item"><span class="stat-dot window"></span><span class="stat-label" id="lbl-window">Window</span> <span class="stat-val" id="stat-window">0</span></div>
+    <div class="stat-item"><span class="stat-dot token"></span><span class="stat-label" id="lbl-token">Token</span> <span class="stat-val" id="stat-token">0</span></div>
+    <div class="stat-item"><span class="stat-dot ime"></span><span class="stat-label" id="lbl-ime">IME</span> <span class="stat-val" id="stat-ime">0</span></div>
+    <div class="stat-item"><span class="stat-dot system"></span><span class="stat-label" id="lbl-system">System</span> <span class="stat-val" id="stat-system">0</span></div>
+    <div class="stat-item"><span class="stat-dot other"></span><span class="stat-label" id="lbl-other">Other</span> <span class="stat-val" id="stat-other">0</span></div>
+    <div class="spacer"></div>
+    <span class="legend-hint" id="legend-hint">共 <span id="stat-total">0</span> 个节点</span>
+  </div>
+
+  <!-- 离屏层级统计条（仅 SurfaceFlinger → 离屏层级视图显示） -->
+  <div class="sf-offscreen-stats" id="sf-offscreen-stats" style="display:none"></div>
+
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="webusb-bundle.js" defer></script>
+<!-- LEGACY_APP_SCRIPT -->
+<script type="module" src="./main.ts"></script>
+
+<!-- 设备选择弹窗（多设备时） -->
+<div class="device-modal-mask" id="device-modal">
+  <div class="device-modal">
+    <h3>选择要抓取的设备</h3>
+    <p class="dm-sub">检测到多台设备，请选择其中一台抓取当前数据源对应的 dumpsys 输出。</p>
+    <div id="device-list"></div>
+    <div class="dm-usb" id="dm-usb">
+      <h4>🔌 USB 直连（WebUSB）</h4>
+      <p class="dm-sub">浏览器直接连接插在本机 USB 上的设备，无需桥接与 adb server。需要 Chrome/Edge，且页面为 HTTPS（内网 HTTP 可用 Chrome 参数 <code>--unsafely-treat-insecure-origin-as-secure</code> 放行）。首次连接需在手机上确认 USB 调试授权。</p>
+      <div class="dm-net-row">
+        <span class="usb-status-text" id="usb-status-text">未连接</span>
+        <button class="btn small primary" onclick="webusbConnect()">连接 USB 设备</button>
+        <button class="btn small" id="usb-disconnect-btn" onclick="webusbDisconnect()" style="display:none">断开</button>
+      </div>
+    </div>
+    <div class="dm-net">
+      <h4>📶 无线调试连接</h4>
+      <p class="dm-sub">Android 11+：先在「开发者选项 → 无线调试 → 使用配对码配对设备」获取配对地址和 6 位码；配对成功后，把「无线调试」主页面显示的 IP 地址和端口填入下方再连接。Android 10 及以下：USB 执行 <code>adb tcpip 5555</code> 后直接填 <code>手机IP:5555</code> 连接。</p>
+      <div class="dm-net-row">
+        <input id="net-pair-host" type="text" placeholder="配对地址 ip:port" autocomplete="off" spellcheck="false" />
+        <input id="net-pair-code" type="text" inputmode="numeric" placeholder="6 位配对码" autocomplete="off" spellcheck="false" class="dm-net-code" />
+        <button class="btn small" onclick="pairWirelessDevice()">配对</button>
+      </div>
+      <div class="dm-net-row">
+        <input id="net-connect-host" type="text" placeholder="连接地址 ip:port（如 192.168.3.88:5555）" autocomplete="off" spellcheck="false" />
+        <button class="btn small primary" onclick="connectWirelessDevice()">连接</button>
+      </div>
+      <div class="dm-net-msg" id="net-msg"></div>
+    </div>
+    <div style="margin-top:12px;text-align:right">
+      <button class="btn" onclick="refreshDeviceList()">🔄 刷新设备</button>
+      <button class="btn" onclick="closeDeviceModal()">取消</button>
+    </div>
+  </div>
+</div>
+
+<!-- 视角 / 排查用途对照面板 -->
+<div class="device-modal-mask" id="perspective-modal" onclick="if(event.target===this)closePerspectiveModal()">
+  <div class="device-modal" style="width:1100px;max-width:96vw;max-height:92vh;overflow-y:auto">
+    <h3>各 dumpsys 命令的视角与排查用途</h3>
+    <p class="dm-sub">数据源按「命令族」分组：<b>📦 Activity</b>（activity containers / activity activities）、<b>🪟 Window</b>（window containers / window windows）、<b>🖥 SurfaceFlinger</b>、<b>🗂 Stack List</b> —— 分组按钮点击后弹出子项菜单。命令之间的关系：<b>activity activities</b> ⊂ <b>activity containers / window containers</b>（同一棵 WindowContainer 树，分别由 ATMS / WMS 两个入口暴露）→ surface（窗口 surface）→ <b>SurfaceFlinger</b>（真实合成图层，独立 native 进程，只看屏幕像素）。</p>
+    <table class="persp-table">
+      <colgroup>
+        <col style="width:13%"><col style="width:12%"><col style="width:18%"><col style="width:15%"><col style="width:22%"><col style="width:20%">
+      </colgroup>
+      <thead>
+        <tr><th>命令</th><th>视角（谁在看）</th><th>关注点</th><th>适用排查</th><th>差异说明</th><th>工具中的入口</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>dumpsys activity activities</code></td>
+          <td>ATMS：活动 / 任务<b>逻辑生命周期</b></td>
+          <td>Task / ActivityRecord 的状态（RESUMED / PAUSED / STOPPED）、Intent、进程名、焦点</td>
+          <td>前台 activity 错乱、状态卡死、task 栈异常、Intent / 进程归属</td>
+          <td style="color:var(--text-secondary)">—</td>
+          <td>📦 <b>Activity → 🎯 Activities</b>（树视图高亮 Resumed / Focused；画布左上的「诊断面板」按实际用途分 G1–G6：前台与焦点归属 / 生命周期状态 / 绘制与启动 / Task 栈结构 / Intent 与进程归属 / 多窗口·转屏·兼容 —— 结论可点击定位；熄屏·锁屏·AOD 等环境因素会降级为灰色「环境项」）</td>
+        </tr>
+        <tr>
+          <td><code>dumpsys activity containers</code></td>
+          <td>经 ATMS 入口看 <b>WindowContainer 容器树</b></td>
+          <td>容器嵌套（到 WindowState），节点父子关系</td>
+          <td>容器父子关系、窗口层级嵌套、谁在谁下面</td>
+          <td>与 <code>window containers</code> 渲染的是<b>同一棵 WindowContainer 树</b>（内存里是同一批节点对象，只是由不同服务打印）。本命令经 <b>ATMS（ActivityTaskManager）</b>入口打印，侧重<b>容器嵌套结构</b>：DisplayContent → TaskDisplayArea → Task → ActivityRecord → WindowToken → WindowState，适合理清「谁在谁里面、窗口层级怎么嵌套」。<b>不含</b>窗口的可见性 / 动画 / surface 归属等窗口管理属性。</td>
+          <td>📦 <b>Activity → 📦 Containers</b></td>
+        </tr>
+        <tr>
+          <td><code>dumpsys window containers</code></td>
+          <td>WMS <b>原生入口</b>看同一棵树（窗口管理视角）</td>
+          <td>窗口可见性 / 动画 / surface 归属（与 activity containers 同结构）</td>
+          <td>与 activity containers 互为印证，看窗口怎么挂、surface 归属哪个 Activity</td>
+          <td>与 <code>activity containers</code> 渲染的是<b>同一棵 WindowContainer 树</b>。本命令经 <b>WMS（WindowManager）原生入口</b>打印同一批节点，侧重<b>窗口管理视角</b>：窗口可见性、动画状态、surface 归属（ActivityRecord 下的窗口 token 已标注 🪟 surface 归属）。<b>树结构与 activity containers 完全一致</b>，但多了窗口层的 WM 属性；两者互为印证，结构不一致即说明某层状态异常。</td>
+          <td>🪟 <b>Window → 🪟 Containers</b>（同树；ActivityRecord 下的窗口 token 已标注 🪟 surface 归属）</td>
+        </tr>
+        <tr>
+          <td><code>dumpsys window windows</code></td>
+          <td>WMS：<b>每个 Window 自己的布局与绘制状态</b></td>
+          <td>窗口 frame / 可见性 / 5 种 <code>mDrawState</code>（NO_SURFACE → DRAW_PENDING → COMMIT_DRAW_PENDING → READY_TO_SHOW → HAS_DRAWN）</td>
+          <td>窗口绘制卡顿、白屏、窗口没上屏、mDrawState 停在非 HAS_DRAWN</td>
+          <td style="color:var(--text-secondary)">—</td>
+          <td>🪟 <b>Window → 🖼 Windows</b>（窗口卡片视图，可按 mDrawState 筛选）</td>
+        </tr>
+        <tr>
+          <td><code>dumpsys SurfaceFlinger</code></td>
+          <td>独立 native 进程，<b>真实合成图层</b>（屏幕像素）</td>
+          <td>按 Z 序排列的 Layer（扁平，无 task 嵌套）、HWC、几何、buffer</td>
+          <td>黑屏、图层遮挡、HWC 合层失败、Z 序错乱、窗口没上屏</td>
+          <td style="color:var(--text-secondary)">—</td>
+          <td>🖥 <b>SurfaceFlinger</b>（HWC 合成预览 / 层级树）</td>
+        </tr>
+        <tr>
+          <td><code>am stack list</code></td>
+          <td>ATMS：<b>任务栈速览</b>（Stack → Task 两层，逻辑层摘要）</td>
+          <td>每个 Stack 的 id / bounds / displayId / userId，每个 Task 的可见性与栈顶 Activity</td>
+          <td>一眼看清前台 task、栈数量、display 分布、多窗口 / 分屏 / PIP 栈布局</td>
+          <td style="color:var(--text-secondary)">—</td>
+          <td>🗂 <b>Stack List</b>（任务栈速览面板，非层级树：概览卡 + 每栈布局判定全屏/分屏/PIP + 每 task 卡，点击看 topActivity 与详情）</td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="modal-close"><button class="btn" onclick="closePerspectiveModal()">关闭</button></div>
+  </div>
+</div>
+</body>
+</html>

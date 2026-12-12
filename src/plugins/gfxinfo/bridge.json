@@ -1,0 +1,9 @@
+{
+  "id": "gfxinfo",
+  "label": "gfxinfo",
+  "baseArgs": ["shell", "dumpsys", "gfxinfo"],
+  "targetMode": "append",
+  "flags": {
+    "framestats": "framestats"
+  }
+}
