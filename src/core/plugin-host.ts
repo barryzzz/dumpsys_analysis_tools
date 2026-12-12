@@ -18,8 +18,10 @@ export class DumpsysPluginHost {
 
   private getCtx(pluginId: string): PluginHostContext {
     return createHostContext(
+      pluginId,
       () => this.getLegacy(),
       () => this.readTargetParams(pluginId),
+      (name, value) => this.writeTargetParam(pluginId, name, value),
       () => this.renderActive(pluginId)
     );
   }
@@ -137,6 +139,12 @@ export class DumpsysPluginHost {
     box.innerHTML = plugin.targetFields
       .map((f) => {
         const inputId = `plg-field-${ds}-${f.name}`;
+        if (f.kind === 'button') {
+          return (
+            `<button type="button" class="btn small" id="${ctx.escAttr(inputId)}" data-plg-btn="${ctx.escAttr(f.name)}"` +
+            ` title="${ctx.escAttr(f.title || '')}">${ctx.escHtml(f.label)}</button>`
+          );
+        }
         if (f.kind === 'checkbox') {
           const checked = f.defaultValue ? ' checked' : '';
           return (
@@ -154,6 +162,21 @@ export class DumpsysPluginHost {
         );
       })
       .join('');
+    for (const f of plugin.targetFields) {
+      if (f.kind === 'button' && typeof f.onClick === 'function') {
+        const btn = document.getElementById(`plg-field-${ds}-${f.name}`);
+        btn?.addEventListener('click', () => {
+          void f.onClick?.(this.getCtx(ds));
+        });
+      }
+    }
+  }
+
+  writeTargetParam(ds: string, name: string, value: string | boolean): void {
+    const el = document.getElementById(`plg-field-${ds}-${name}`) as HTMLInputElement | null;
+    if (!el) return;
+    if (el.type === 'checkbox') el.checked = Boolean(value);
+    else el.value = String(value);
   }
 
   readTargetParams(ds: string): PluginTargetParams {
@@ -161,6 +184,7 @@ export class DumpsysPluginHost {
     const plugin = this.plugins.get(ds);
     if (!plugin || !plugin.targetFields) return params;
     for (const f of plugin.targetFields) {
+      if (f.kind === 'button') continue;
       const el = document.getElementById(`plg-field-${ds}-${f.name}`) as HTMLInputElement | null;
       if (!el) {
         if (f.defaultValue !== undefined) params[f.name] = f.defaultValue;

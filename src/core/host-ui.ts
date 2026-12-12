@@ -1,4 +1,4 @@
-import type { LegacyBridge, PluginHostContext, PluginTargetParams } from './types';
+import type { DeviceCommandResult, LegacyBridge, PluginHostContext, PluginTargetParams } from './types';
 
 export function fallbackEscHtml(v: unknown): string {
   return String(v == null ? '' : v)
@@ -13,8 +13,10 @@ export function fallbackEscAttr(v: unknown): string {
 }
 
 export function createHostContext(
+  pluginId: string,
   getLegacy: () => LegacyBridge | undefined,
   getTargetParams: () => PluginTargetParams,
+  setTargetParam: (name: string, value: string | boolean) => void,
   requestRerender: () => void
 ): PluginHostContext {
   return {
@@ -70,6 +72,20 @@ export function createHostContext(
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     },
     getTargetParams,
+    setTargetParam,
+    async runDeviceCommand(opts: { bridgeQuery: string; usbArgs: string[]; label?: string }): Promise<DeviceCommandResult> {
+      const legacy = getLegacy();
+      if (!legacy || typeof legacy.runPluginCommand !== 'function') {
+        return { ok: false, error: '当前宿主环境不支持设备命令执行' };
+      }
+      return await legacy.runPluginCommand(pluginId, opts.bridgeQuery, opts.usbArgs, opts.label);
+    },
+    async grabFromDevice(): Promise<void> {
+      const legacy = getLegacy();
+      if (legacy && typeof legacy.grabFromDevice === 'function') {
+        await legacy.grabFromDevice();
+      }
+    },
     requestRerender
   };
 }

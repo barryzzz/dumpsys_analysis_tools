@@ -1346,9 +1346,9 @@ const GFX_COUNTER_DOCS = {
   highInputLatency: {
     zh: "高输入延迟 (High input latency)",
     color: "#58a6ff",
-    desc: "输入事件产生（OldestInputEvent）到开始处理该帧的延迟过高，导致跟手性差、点击发滞。",
-    causes: "InputDispatcher 队列积压、应用主线程卡顿未及时消费输入事件，或 onTouchEvent 回调过重。",
-    advice: "结合本工具「🎮 Input」视图排查 InboundQueue/WaitQueue 是否堆积；排查触摸监听里的重计算或同步 IPC。"
+    desc: "输入事件等待过长或管线进入三缓冲（Triple-Buffering / Buffer Stuffing）状态。注意：Android 12–16 中 AOSP JankTracker 会在三缓冲流畅帧上也累加该值，常大于总卡顿帧数，不能直接等同于触摸卡顿。",
+    causes: "管线三缓冲堆积（连续动画/合成背压）、InputDispatcher 队列积压、或主线程 onTouchEvent 回调过重。",
+    advice: "优先结合 framestats 实测的 Input 耗时与 InputEventId（是否为 0）交叉核验；若确有触摸滞后，再切至「🎮 Input」排查队列堆积。"
   },
   slowUiThread: {
     zh: "主线程过慢 (Slow UI thread)",
@@ -1365,11 +1365,11 @@ const GFX_COUNTER_DOCS = {
     advice: "按展示尺寸对图片做 inSampleSize/decodeBounds 降采样；使用硬件位图（HARDWARE Bitmap）或异步预解码。"
   },
   slowIssueDrawCommands: {
-    zh: "RenderThread 下发指令慢 (Slow issue draw commands)",
+    zh: "RenderThread 下发/绘制慢 (Slow issue draw commands)",
     color: "#f0883e",
-    desc: "RenderThread 遍历 RenderNode 并向 GPU 驱动提交绘制命令耗时过长。",
-    causes: "单帧 DrawCall 过多、严重过度绘制（Overdraw）、复杂 Shader/模糊（RenderEffect/Blur）/clipPath/saveLayer。",
-    advice: "打开开发者选项「调试 GPU 过度绘制」消除多余背景；减少离屏 saveLayer 与复杂阴影/实时模糊。"
+    desc: "AOSP JankTracker 统计 IssueDrawCommandsStart → FrameCompleted 超阈值（注意：AOSP 口径同时包含指令下发、SwapBuffers 与 GPU 等待，需结合 framestats 细分确认）。",
+    causes: "单帧 DrawCall 过多、过度绘制、复杂 Shader/模糊/clipPath/saveLayer，或 GPU 渲染慢 / 静默低频冷帧放大耗时。",
+    advice: "先看 framestats 区分是纯 IssueDrawCommands 慢还是 Swap 后 GPU 等待慢；确认指令下发本身偏高再排查过度绘制与离屏 saveLayer。"
   },
   frameDeadlineMissed: {
     zh: "错过帧截止期 (Frame deadline missed)",
@@ -1507,10 +1507,16 @@ function parseProcessBlock(blockText, pid, processName) {
     if ((proc.percentiles.p90 ?? 0) >= 4900) proc.percentiles.p90 = null;
     if ((proc.percentiles.p95 ?? 0) >= 4900) proc.percentiles.p95 = null;
     if ((proc.percentiles.p99 ?? 0) >= 4900) proc.percentiles.p99 = null;
+  }
+  const hasNormalGpuBase = proc.totalFrames === 0 || proc.gpuPercentiles.p50 != null && proc.gpuPercentiles.p50 < 500;
+  if (hasNormalGpuBase) {
     if ((proc.gpuPercentiles.p50 ?? 0) >= 4900) proc.gpuPercentiles.p50 = null;
     if ((proc.gpuPercentiles.p90 ?? 0) >= 4900) proc.gpuPercentiles.p90 = null;
     if ((proc.gpuPercentiles.p95 ?? 0) >= 4900) proc.gpuPercentiles.p95 = null;
     if ((proc.gpuPercentiles.p99 ?? 0) >= 4900) proc.gpuPercentiles.p99 = null;
+    if (proc.gpuHistogram.length > 1) {
+      proc.gpuHistogram = proc.gpuHistogram.filter((b) => b.ms < 4900);
+    }
   }
   const pdRe = /---PROFILEDATA---([\s\S]*?)---PROFILEDATA---/g;
   let pdm;
@@ -1529,6 +1535,7 @@ function parseProcessBlock(blockText, pid, processName) {
     });
     if (colIdx.IntendedVsync == null || colIdx.FrameCompleted == null) continue;
     if (!proc.framestatsCols.length) proc.framestatsCols = cols.slice();
+    let firstIntendedVsync = null;
     for (let li = 1; li < lines.length; li++) {
       const parts = lines[li].split(",");
       if (parts.length < Math.min(cols.length, 14)) continue;
@@ -1544,6 +1551,8 @@ function parseProcessBlock(blockText, pid, processName) {
       const intendedVsync = getTs("IntendedVsync");
       const vsync = getTs("Vsync");
       const oldestInput = getTs("OldestInputEvent");
+      const inputEventIdRaw = colIdx.InputEventId != null && colIdx.InputEventId < parts.length ? parseInt(parts[colIdx.InputEventId].trim(), 10) : NaN;
+      const hasInputEvent = colIdx.InputEventId != null ? Number.isFinite(inputEventIdRaw) && inputEventIdRaw !== 0 : colIdx.OldestInputEvent != null ? oldestInput != null : null;
       const handleInputStart = getTs("HandleInputStart");
       const animStart = getTs("AnimationStart");
       const traversalsStart = getTs("PerformTraversalsStart");
@@ -1561,16 +1570,19 @@ function parseProcessBlock(blockText, pid, processName) {
       const dequeueMs = getDur("DequeueBufferDuration");
       const queueMs = getDur("QueueBufferDuration");
       if (intendedVsync == null || frameCompleted == null) continue;
+      if (firstIntendedVsync == null) firstIntendedVsync = intendedVsync;
+      const intendedVsyncOffsetMs = nsDiffMs(intendedVsync, firstIntendedVsync);
       const totalMs = nsDiffMs(frameCompleted, intendedVsync);
       if (totalMs == null || totalMs <= 0 || totalMs > 6e4) continue;
       const hasSwapDone = swapBuffersCompleted != null && swapBuffers != null && swapBuffersCompleted >= swapBuffers && swapBuffersCompleted <= frameCompleted;
       const swapEndTs = hasSwapDone ? swapBuffersCompleted : frameCompleted;
+      const isPureRtAnim = (flags & 2) !== 0 && drawStart != null && drawStart === intendedVsync && (handleInputStart == null || handleInputStart === intendedVsync);
       const stages = {
-        vsyncDelay: clamp0(nsDiffMs(handleInputStart ?? vsync, intendedVsync)),
-        input: clamp0(nsDiffMs(animStart, handleInputStart)),
-        animation: clamp0(nsDiffMs(traversalsStart, animStart)),
-        measureLayout: clamp0(nsDiffMs(drawStart, traversalsStart)),
-        draw: clamp0(nsDiffMs(syncQueued, drawStart)),
+        vsyncDelay: isPureRtAnim ? clamp0(nsDiffMs(syncQueued, intendedVsync)) : clamp0(nsDiffMs(handleInputStart ?? vsync, intendedVsync)),
+        input: isPureRtAnim ? 0 : clamp0(nsDiffMs(animStart, handleInputStart)),
+        animation: isPureRtAnim ? 0 : clamp0(nsDiffMs(traversalsStart, animStart)),
+        measureLayout: isPureRtAnim ? 0 : clamp0(nsDiffMs(drawStart, traversalsStart)),
+        draw: isPureRtAnim ? 0 : clamp0(nsDiffMs(syncQueued, drawStart)),
         syncWait: clamp0(nsDiffMs(syncStart, syncQueued)),
         syncUpload: clamp0(nsDiffMs(issueStart, syncStart)),
         issueCmd: clamp0(nsDiffMs(swapBuffers, issueStart)),
@@ -1578,11 +1590,11 @@ function parseProcessBlock(blockText, pid, processName) {
         gpuWait: hasSwapDone ? clamp0(nsDiffMs(frameCompleted, swapBuffersCompleted)) : 0
       };
       const stageValid = {
-        vsyncDelay: (handleInputStart ?? vsync) != null && intendedVsync != null,
-        input: animStart != null && handleInputStart != null,
-        animation: traversalsStart != null && animStart != null,
-        measureLayout: drawStart != null && traversalsStart != null,
-        draw: syncQueued != null && drawStart != null,
+        vsyncDelay: isPureRtAnim ? syncQueued != null && intendedVsync != null : (handleInputStart ?? vsync) != null && intendedVsync != null,
+        input: !isPureRtAnim && animStart != null && handleInputStart != null,
+        animation: !isPureRtAnim && traversalsStart != null && animStart != null,
+        measureLayout: !isPureRtAnim && drawStart != null && traversalsStart != null,
+        draw: !isPureRtAnim && syncQueued != null && drawStart != null,
         syncWait: syncStart != null && syncQueued != null,
         syncUpload: issueStart != null && syncStart != null,
         issueCmd: swapBuffers != null && issueStart != null,
@@ -1595,7 +1607,7 @@ function parseProcessBlock(blockText, pid, processName) {
         const dp = nsDiffMs(displayPresentTime, intendedVsync);
         if (dp != null && dp > 0 && dp < 6e4) displayPresentDelayMs = dp;
       }
-      const uiThreadMs = clamp0(nsDiffMs(syncQueued, intendedVsync));
+      const uiThreadMs = isPureRtAnim ? 0 : clamp0(nsDiffMs(syncQueued, intendedVsync));
       const renderThreadMs = clamp0(nsDiffMs(frameCompleted, syncStart));
       let gpuMs = null;
       let gpuPostSwapMs = null;
@@ -1621,6 +1633,8 @@ function parseProcessBlock(blockText, pid, processName) {
         gpuMs,
         gpuPostSwapMs,
         inputQueueDelayMs,
+        hasInputEvent,
+        intendedVsyncOffsetMs,
         displayPresentDelayMs,
         dequeueMs,
         queueMs,
@@ -1668,6 +1682,8 @@ function parseProcessBlock(blockText, pid, processName) {
             gpuMs: null,
             gpuPostSwapMs: null,
             inputQueueDelayMs: null,
+            hasInputEvent: null,
+            intendedVsyncOffsetMs: null,
             displayPresentDelayMs: null,
             dequeueMs: null,
             queueMs: null,
@@ -1808,6 +1824,28 @@ function parseGfxInfoDump(text) {
 const sampleA10 = "Applications Graphics Acceleration Info:\nUptime: 52104882 Realtime: 91204882\n\n** Graphics info for pid 6312 [com.example.legacyapp] **\n\nStats since: 52050000000000ns\nTotal frames rendered: 150\nJanky frames: 19 (12.67%)\n50th percentile: 8ms\n90th percentile: 19ms\n95th percentile: 25ms\n99th percentile: 36ms\nNumber Missed Vsync: 8\nNumber High input latency: 1\nNumber Slow UI thread: 12\nNumber Slow bitmap uploads: 2\nNumber Slow issue draw commands: 5\nHISTOGRAM: 5ms=35 7ms=42 9ms=30 12ms=16 15ms=8 19ms=9 24ms=6 30ms=3 36ms=1\n\n---PROFILEDATA---\nFlags,IntendedVsync,Vsync,OldestInputEvent,NewestInputEvent,HandleInputStart,AnimationStart,PerformTraversalsStart,DrawStart,SyncQueued,SyncStart,IssueDrawCommandsStart,SwapBuffers,FrameCompleted,\n0,52100000000000,52100000400000,9223372036854775807,0,52100000500000,52100000800000,52100001400000,52100003100000,52100005200000,52100005450000,52100006000000,52100008100000,52100009000000,\n0,52100016666666,52100025800000,52100014000000,52100015900000,52100026000000,52100026900000,52100027800000,52100035600000,52100039100000,52100039500000,52100040400000,52100042900000,52100044100000,\n0,52100050000000,52100050500000,9223372036854775807,0,52100050600000,52100050900000,52100051600000,52100053400000,52100062800000,52100063200000,52100064000000,52100067500000,52100068900000,\n0,52100083333333,52100083700000,9223372036854775807,0,52100083800000,52100084100000,52100084700000,52100086300000,52100088100000,52100088400000,52100088900000,52100091200000,52100092100000,\n---PROFILEDATA---\n\nTotal ViewRootImpl   : 1\nTotal attached Views : 196\nTotal DisplayList    : 94.50 kB (used) / 128.00 kB (capacity)\n";
 const sampleA12 = "Applications Graphics Acceleration Info:\nUptime: 98421011 Realtime: 188291044\n\n** Graphics info for pid 9410 [com.android.systemui] **\n\nStats since: 98300000000000ns\nTotal frames rendered: 180\nJanky frames: 4 (2.22%)\n50th percentile: 6ms\n90th percentile: 11ms\n95th percentile: 14ms\n99th percentile: 19ms\nNumber Missed Vsync: 1\nNumber High input latency: 0\nNumber Slow UI thread: 2\nNumber Slow bitmap uploads: 0\nNumber Slow issue draw commands: 1\nNumber Frame deadline missed: 4\nHISTOGRAM: 5ms=72 6ms=46 8ms=30 10ms=16 12ms=8 14ms=4 18ms=3 20ms=1\n\nTotal ViewRootImpl   : 3\nTotal attached Views : 142\nTotal RenderNode     : 88.20 kB (used) / 128.00 kB (capacity)\nPipeline=Skia (OpenGL)\nTotal GPU memory usage:\n  28311552 bytes, 27.00 MB (4.20 MB is purgeable)\n\n** Graphics info for pid 14205 [com.example.gallery] **\n\nStats since: 98350000000000ns\nTotal frames rendered: 260\nJanky frames: 41 (15.77%)\n50th percentile: 10ms\n90th percentile: 24ms\n95th percentile: 34ms\n99th percentile: 52ms\nNumber Missed Vsync: 5\nNumber High input latency: 2\nNumber Slow UI thread: 18\nNumber Slow bitmap uploads: 21\nNumber Slow issue draw commands: 11\nNumber Frame deadline missed: 41\nHISTOGRAM: 5ms=30 7ms=48 9ms=54 11ms=42 13ms=25 15ms=20 18ms=14 22ms=11 28ms=8 34ms=5 46ms=2 54ms=1\n\nProfile data in ms:\n\n	com.example.gallery/com.example.gallery.GridActivity/android.view.ViewRootImpl@4d1e2a (visibility=0)\n	Draw	Prepare	Process	Execute\n	2.14	0.82	3.10	1.12\n	3.45	11.80	4.25	1.40\n	2.30	0.95	2.88	0.96\n	8.90	14.20	5.10	1.85\n	2.10	0.78	2.92	1.05\n	4.12	1.45	12.60	4.80\n	2.60	0.88	3.05	1.15\n	6.40	16.50	4.90	2.10\n\nTotal ViewRootImpl   : 1\nTotal attached Views : 228\nTotal RenderNode     : 164.00 kB (used) / 256.00 kB (capacity)\nPipeline=Skia (OpenGL)\nTotal GPU memory usage:\n  169869312 bytes, 162.00 MB (38.50 MB is purgeable)\n";
 const sampleA14 = "Applications Graphics Acceleration Info:\nUptime: 148293012 Realtime: 289104821\n\n** Graphics info for pid 18422 [com.example.feedapp] **\n\nStats since: 148210000000000ns\nTotal frames rendered: 420\nJanky frames: 68 (16.19%)\nJanky frames (legacy): 61 (14.52%)\n50th percentile: 9ms\n90th percentile: 22ms\n95th percentile: 31ms\n99th percentile: 48ms\nNumber Missed Vsync: 14\nNumber High input latency: 6\nNumber Slow UI thread: 42\nNumber Slow bitmap uploads: 12\nNumber Slow issue draw commands: 19\nNumber Frame deadline missed: 68\nNumber Frame deadline missed (legacy): 59\n50th gpu percentile: 5ms\n90th gpu percentile: 13ms\n95th gpu percentile: 19ms\n99th gpu percentile: 27ms\nHISTOGRAM: 5ms=48 6ms=62 7ms=58 8ms=52 9ms=40 10ms=28 11ms=22 12ms=16 14ms=14 16ms=12 18ms=14 20ms=12 22ms=11 26ms=10 30ms=8 34ms=5 40ms=4 48ms=3 56ms=1\nGPU HISTOGRAM: 2ms=38 3ms=65 4ms=78 5ms=68 6ms=44 8ms=35 10ms=28 12ms=22 14ms=15 16ms=10 19ms=9 22ms=5 27ms=3\n\n---PROFILEDATA---\nFlags,IntendedVsync,Vsync,OldestInputEvent,NewestInputEvent,HandleInputStart,AnimationStart,PerformTraversalsStart,DrawStart,SyncQueued,SyncStart,IssueDrawCommandsStart,SwapBuffers,FrameCompleted,DequeueBufferDuration,QueueBufferDuration,GpuCompleted,FrameInterval,FrameDeadline,\n0,148290000000000,148290000320000,9223372036854775807,0,148290000410000,148290000620000,148290001100000,148290002450000,148290004100000,148290004350000,148290004900000,148290007200000,148290008100000,180000,320000,148290009900000,16666666,148290016666666,\n0,148290016666666,148290016980000,148290014200000,148290016100000,148290017100000,148290017950000,148290018750000,148290021100000,148290023200000,148290023480000,148290024200000,148290026400000,148290027350000,210000,340000,148290029100000,16666666,148290033333332,\n1,148290033333332,148290033950000,148290031100000,148290032900000,148290034100000,148290035200000,148290036400000,148290051200000,148290056800000,148290057200000,148290058400000,148290061100000,148290062300000,260000,380000,148290064200000,16666666,148290049999998,\n0,148290066666664,148290067100000,148290064900000,148290066100000,148290067250000,148290068000000,148290068800000,148290071100000,148290073400000,148290073800000,148290086900000,148290089800000,148290091100000,290000,410000,148290094500000,16666666,148290083333330,\n0,148290099999996,148290100300000,9223372036854775807,0,148290100420000,148290100680000,148290101200000,148290102800000,148290104500000,148290104750000,148290105300000,148290107600000,148290108500000,190000,310000,148290110200000,16666666,148290116666662,\n0,148290116666662,148290127900000,148290104500000,148290115000000,148290128200000,148290129400000,148290130500000,148290135100000,148290138200000,148290138600000,148290139400000,148290141900000,148290143100000,240000,350000,148290145100000,16666666,148290133333328,\n0,148290149999994,148290150400000,9223372036854775807,0,148290150550000,148290150900000,148290151600000,148290153200000,148290155400000,148290155900000,148290156600000,148290167800000,148290177200000,8400000,520000,148290184600000,16666666,148290166666660,\n0,148290183333326,148290183680000,9223372036854775807,0,148290183800000,148290184050000,148290184700000,148290186200000,148290188100000,148290188350000,148290189000000,148290191500000,148290192400000,200000,300000,148290194100000,16666666,148290199999992,\n1,148290199999992,148290200600000,148290198000000,148290199400000,148290200750000,148290201600000,148290202600000,148290220400000,148290227200000,148290227600000,148290229100000,148290232500000,148290233800000,270000,390000,148290236400000,16666666,148290216666658,\n0,148290233333324,148290233700000,9223372036854775807,0,148290233820000,148290234080000,148290234800000,148290236500000,148290238400000,148290238650000,148290239300000,148290241700000,148290242600000,180000,290000,148290244200000,16666666,148290249999990,\n0,148290249999990,148290250420000,148290247500000,148290249200000,148290250600000,148290251400000,148290252200000,148290254400000,148290264800000,148290265200000,148290266100000,148290269400000,148290270500000,220000,330000,148290272900000,16666666,148290266666656,\n0,148290283333322,148290283650000,9223372036854775807,0,148290283780000,148290284000000,148290284600000,148290286100000,148290287900000,148290288200000,148290288800000,148290291100000,148290292000000,170000,280000,148290293500000,16666666,148290299999988,\n---PROFILEDATA---\n\nView hierarchy:\n\n  com.example.feedapp/com.example.feedapp.FeedActivity/android.view.ViewRootImpl@7a9c12e (visibility=0):\n    468 views, 312.45 kB of render nodes\n\nTotal ViewRootImpl   : 1\nTotal attached Views : 468\nTotal RenderNode     : 312.45 kB (used) / 512.00 kB (capacity)\n\nPipeline=Skia (Vulkan)\nTotal GPU memory usage:\n  112459776 bytes, 107.25 MB (24.10 MB is purgeable)\nGPU Caches:\n  Texture Cache: 74.80 MB\n  RenderBuffer: 18.20 MB\n  Surface: 9.45 MB\n  Path: 3.10 MB\n  Font: 1.70 MB\n";
+const EMPTY_COUNTERS = {
+  missedVsync: null,
+  highInputLatency: null,
+  slowUiThread: null,
+  slowBitmapUploads: null,
+  slowIssueDrawCommands: null,
+  frameDeadlineMissed: null
+};
+function formatDurationZh(ms) {
+  if (ms < 1e3) return "< 1 秒";
+  const totalSec = Math.round(ms / 1e3);
+  if (totalSec < 60) return `${totalSec} 秒`;
+  const totalMin = Math.floor(totalSec / 60);
+  const remSec = totalSec % 60;
+  if (totalMin < 60) return remSec > 0 ? `${totalMin} 分 ${remSec} 秒` : `${totalMin} 分钟`;
+  const totalHour = Math.floor(totalMin / 60);
+  const remMin = totalMin % 60;
+  if (totalHour < 24) return remMin > 0 ? `${totalHour} 小时 ${remMin} 分` : `${totalHour} 小时`;
+  const days = Math.floor(totalHour / 24);
+  const remHour = totalHour % 24;
+  return remHour > 0 ? `${days} 天 ${remHour} 小时` : `${days} 天`;
+}
 function percentile(sortedAsc, p) {
   if (!sortedAsc.length) return null;
   const idx = Math.min(sortedAsc.length - 1, Math.max(0, Math.ceil(p / 100 * sortedAsc.length) - 1));
@@ -1864,7 +1902,7 @@ function classifyGfxFrameCause(frame, budgetMs) {
   }
   return { domKey, domVal, domShare: share, cause };
 }
-function analyzeGfxInfo(proc, hzMode = "auto") {
+function analyzeGfxInfo(proc, hzMode = "auto", opts = {}) {
   const frames = proc.frames.length > 0 ? proc.frames : proc.profileRows;
   const frameMode = proc.frames.length > 0 ? "framestats" : proc.profileRows.length > 0 ? "profile4" : "summary";
   let detectedIntervalMs = null;
@@ -2010,14 +2048,59 @@ function analyzeGfxInfo(proc, hzMode = "auto") {
     p90: percentile(dpVals, 90) || 0,
     max: dpVals[dpVals.length - 1]
   } : null;
-  const useFrameFallback = (proc.totalFrames == null || proc.totalFrames === 0) && frameSummary.count > 0;
+  let statsDurationMs = null;
+  if (opts.uptimeMs != null && proc.statsSinceNs != null && /^\d+$/.test(proc.statsSinceNs)) {
+    try {
+      const sinceMs = Number(BigInt(proc.statsSinceNs) / 1000000n);
+      const diff = opts.uptimeMs - sinceMs;
+      if (Number.isFinite(diff) && diff >= 0 && diff < 365 * 86400 * 1e3) {
+        statsDurationMs = diff;
+      }
+    } catch {
+      statsDurationMs = null;
+    }
+  }
+  const statsDurationLabel = statsDurationMs != null ? formatDurationZh(statsDurationMs) : null;
+  const summaryTotal = proc.totalFrames;
+  const summaryJankPct = proc.jankyPct;
+  const recentJankPct = frameSummary.count > 0 ? frameSummary.jankPct : null;
+  const isAccumulated = statsDurationMs != null && statsDurationMs >= 5 * 60 * 1e3 && (summaryTotal ?? 0) > 0 || summaryTotal != null && summaryTotal >= 2e3 && (frameSummary.count === 0 || summaryTotal > frameSummary.count * 2);
+  let jankDivergencePct = null;
+  let divergenceKind = null;
+  if (summaryJankPct != null && recentJankPct != null && frameSummary.count >= 10 && (summaryTotal == null || summaryTotal > frameSummary.count)) {
+    jankDivergencePct = recentJankPct - summaryJankPct;
+    if (jankDivergencePct <= -10) divergenceKind = "stale_worse";
+    else if (jankDivergencePct >= 10) divergenceKind = "recent_worse";
+  }
+  let warningText = null;
+  if (divergenceKind === "stale_worse") {
+    warningText = `历史汇总卡顿率（${summaryJankPct.toFixed(1)}%）明显高于近期 ${frameSummary.count} 帧（${recentJankPct.toFixed(1)}%），汇总指标受历史冷启动/旧操作脏账拉高；建议切「仅近 ${frameSummary.count} 帧」或先执行 reset 后重测。`;
+  } else if (divergenceKind === "recent_worse") {
+    warningText = `近期 ${frameSummary.count} 帧卡顿率（${recentJankPct.toFixed(1)}%）明显高于历史汇总（${summaryJankPct.toFixed(1)}%），新发卡顿被大量历史流畅帧稀释；建议切「仅近 ${frameSummary.count} 帧」或先执行 reset 后重测。`;
+  } else if (isAccumulated) {
+    const spanPart = statsDurationLabel ? `已累积 ${statsDurationLabel}` : `已累积 ${summaryTotal} 帧`;
+    warningText = `当前汇总数据${spanPart}（自 Stats since 起未清零），可能混入冷启动、静默刷新或历史操作；测试单一场景前建议先点「🧹 重置统计 (reset)」。`;
+  }
+  const historyInfo = {
+    statsDurationMs,
+    statsDurationLabel,
+    isAccumulated,
+    jankDivergencePct,
+    divergenceKind,
+    summaryJankPct,
+    recentJankPct,
+    warningText
+  };
+  const scopeMode = opts.scopeMode === "recent" && frameSummary.count > 0 ? "recent" : "auto";
+  const useRecentOnly = scopeMode === "recent";
+  const useFrameFallback = useRecentOnly || (proc.totalFrames == null || proc.totalFrames === 0) && frameSummary.count > 0;
   const effTotal = useFrameFallback ? frameSummary.count : proc.totalFrames != null ? proc.totalFrames : frameSummary.count;
   const effJankCount = useFrameFallback ? frameSummary.jankCount : proc.jankyFrames != null ? proc.jankyFrames : frameSummary.jankCount;
   const effJankPct = useFrameFallback ? frameSummary.jankPct ?? 0 : proc.jankyPct != null ? proc.jankyPct : frameSummary.jankPct != null ? frameSummary.jankPct : 0;
-  const effP50 = proc.percentiles.p50 != null ? proc.percentiles.p50 : frameSummary.p50;
-  const effP90 = proc.percentiles.p90 != null ? proc.percentiles.p90 : frameSummary.p90;
-  const effP95 = proc.percentiles.p95 != null ? proc.percentiles.p95 : frameSummary.p95;
-  const effP99 = proc.percentiles.p99 != null ? proc.percentiles.p99 : frameSummary.p99;
+  const effP50 = useRecentOnly ? frameSummary.p50 : proc.percentiles.p50 != null ? proc.percentiles.p50 : frameSummary.p50;
+  const effP90 = useRecentOnly ? frameSummary.p90 : proc.percentiles.p90 != null ? proc.percentiles.p90 : frameSummary.p90;
+  const effP95 = useRecentOnly ? frameSummary.p95 : proc.percentiles.p95 != null ? proc.percentiles.p95 : frameSummary.p95;
+  const effP99 = useRecentOnly ? frameSummary.p99 : proc.percentiles.p99 != null ? proc.percentiles.p99 : frameSummary.p99;
   const isIdleZero = effTotal === 0 && enrichedFrames.length === 0;
   let verdict = isIdleZero ? {
     level: "ok",
@@ -2028,9 +2111,10 @@ function analyzeGfxInfo(proc, hzMode = "auto") {
     label: "🟢 渲染流畅",
     desc: "帧耗时整体控制在预算以内，未发现显著持续掉帧。"
   };
-  const hasAuthoritativeLowJank = proc.jankyPct != null && proc.totalFrames != null && proc.totalFrames >= 20 && proc.jankyPct < 5;
+  const hasAuthoritativeLowJank = useRecentOnly ? frameSummary.count >= 20 && effJankPct < 5 : proc.jankyPct != null && proc.totalFrames != null && proc.totalFrames >= 20 && proc.jankyPct < 5;
+  const isTinySample = effTotal != null && effTotal < 20 && (effJankCount ?? 0) <= 2;
   if (!isIdleZero) {
-    if (!hasAuthoritativeLowJank && (effJankPct >= 15 || effP90 != null && effP90 > effectiveBudgetMs * 1.5 || effP95 != null && effP95 > effectiveBudgetMs * 2.5)) {
+    if (!hasAuthoritativeLowJank && !isTinySample && (effJankPct >= 15 || effP90 != null && effP90 > effectiveBudgetMs * 1.5 || effP95 != null && effP95 > effectiveBudgetMs * 2.5)) {
       verdict = {
         level: "bad",
         label: "🔴 严重卡顿 / 掉帧",
@@ -2039,8 +2123,8 @@ function analyzeGfxInfo(proc, hzMode = "auto") {
     } else if (effJankPct >= 5 || !hasAuthoritativeLowJank && effP90 != null && effP90 > effectiveBudgetMs || !hasAuthoritativeLowJank && effP95 != null && effP95 > effectiveBudgetMs * 1.5) {
       verdict = {
         level: "warn",
-        label: "🟠 存在明显卡顿",
-        desc: `部分交互场景超出 ${effectiveBudgetMs.toFixed(2)}ms 预算，建议结合下方主瓶颈结论优先排查。`
+        label: isTinySample ? "🟡 偶发卡顿（样本较少）" : "🟠 存在明显卡顿",
+        desc: isTinySample ? `当前仅统计到 ${effTotal} 帧（其中 ${effJankCount} 帧超预算），样本量较少，建议交互操作后复测。` : `部分交互场景超出 ${effectiveBudgetMs.toFixed(2)}ms 预算，建议结合下方主瓶颈结论优先排查。`
       };
     } else if (effP99 != null && effP99 > effectiveBudgetMs * 2) {
       verdict = {
@@ -2051,12 +2135,40 @@ function analyzeGfxInfo(proc, hzMode = "auto") {
     }
   }
   const findings = [];
-  const c = proc.counters;
+  const c = useRecentOnly ? EMPTY_COUNTERS : proc.counters;
   const jDenom = Math.max(1, effJankCount || 1);
+  const inputTaggedFrames = enrichedFrames.filter((f) => f.hasInputEvent != null);
+  const touchFrameCount = inputTaggedFrames.filter((f) => f.hasInputEvent === true).length;
+  let idlePeriodicGapMs = null;
+  if (frameMode === "framestats" && jankFramesList.length >= 5 && inputTaggedFrames.length >= 5 && touchFrameCount === 0) {
+    const gaps = [];
+    for (let i = 1; i < jankFramesList.length; i++) {
+      const prev = jankFramesList[i - 1].intendedVsyncOffsetMs;
+      const cur = jankFramesList[i].intendedVsyncOffsetMs;
+      if (prev != null && cur != null) {
+        const g = cur - prev;
+        if (g > 0 && g < 6e4) gaps.push(g);
+      }
+    }
+    if (gaps.length >= 4) {
+      const sortedGaps = gaps.slice().sort((a, b) => a - b);
+      const medGap = median(sortedGaps);
+      const longGapRatio = gaps.filter((g) => g >= 500).length / gaps.length;
+      if (medGap >= 800 && medGap <= 15e3 && longGapRatio >= 0.6) {
+        idlePeriodicGapMs = medGap;
+      }
+    }
+  }
+  const isIdlePeriodic = idlePeriodicGapMs != null;
+  const allowCritical = verdict.level === "bad" && (effJankCount == null || effJankCount >= 5) && !isIdlePeriodic;
+  const capSev = (wantCritical) => wantCritical && allowCritical ? "critical" : "warn";
+  const idleDvfsNote = isIdlePeriodic ? `；注：当前为无触摸静默定时刷新（每 ~${(idlePeriodicGapMs / 1e3).toFixed(1)}s 一帧），CPU/GPU 低频冷态会放大耗时，建议在正常交互热态下复核` : "";
   const vsSt = stageByKey.vsyncDelay;
   const missedVsyncRatio = c.missedVsync != null ? c.missedVsync / jDenom * 100 : 0;
-  if (c.missedVsync != null && c.missedVsync > 0 && (missedVsyncRatio >= 20 || c.missedVsync >= 10) || frameMode === "framestats" && (vsSt.maxJank > budgetMs * 0.35 || vsSt.shareJank >= 18)) {
-    const sev = missedVsyncRatio >= 45 || vsSt.maxJank > budgetMs ? "critical" : "warn";
+  if (c.missedVsync != null && c.missedVsync >= 2 && (missedVsyncRatio >= 20 || c.missedVsync >= 10) || frameMode === "framestats" && (vsSt.maxJank > budgetMs * 0.35 || vsSt.shareJank >= 18)) {
+    const sev = capSev(
+      (c.missedVsync || 0) >= 5 && missedVsyncRatio >= 45 || vsSt.avgJank > budgetMs * 0.45 && vsSt.maxJank > budgetMs
+    );
     const ev = [];
     if (c.missedVsync != null) ev.push(`Missed Vsync = ${c.missedVsync} 帧（占卡顿帧 ${missedVsyncRatio.toFixed(0)}%）`);
     if (frameMode === "framestats" && vsSt.maxJank > 0) {
@@ -2075,46 +2187,89 @@ function analyzeGfxInfo(proc, hzMode = "auto") {
     });
   }
   const inSt = stageByKey.input;
-  if (c.highInputLatency != null && c.highInputLatency > 0 || frameMode === "framestats" && (frameSummary.highInputDelayFrames > 0 || inSt.maxJank > budgetMs * 0.35)) {
-    const sev = (c.highInputLatency || 0) >= 5 || frameSummary.maxInputQueueDelayMs > budgetMs * 2 ? "critical" : "warn";
+  const hasRealFramestatsInput = frameMode === "framestats" && (frameSummary.highInputDelayFrames > 0 || inSt.maxJank > Math.max(2, budgetMs * 0.35));
+  const aospInputExceedsJank = c.highInputLatency != null && c.highInputLatency > 0 && effJankCount != null && c.highInputLatency > effJankCount;
+  const framestatsConfirmsNoTouch = frameMode === "framestats" && !hasRealFramestatsInput && inputTaggedFrames.length >= 10 && touchFrameCount === 0 && inSt.maxJank < 2;
+  const isAospInputAnomaly = c.highInputLatency != null && c.highInputLatency > 0 && (aospInputExceedsJank || framestatsConfirmsNoTouch);
+  if (hasRealFramestatsInput || c.highInputLatency != null && c.highInputLatency > 0 && !isAospInputAnomaly) {
+    const sev = capSev(
+      frameSummary.maxInputQueueDelayMs > budgetMs * 2 || inSt.avgJank > budgetMs * 0.35 && inSt.maxJank > budgetMs * 0.8 || !isAospInputAnomaly && (c.highInputLatency || 0) >= 5
+    );
     const ev = [];
-    if (c.highInputLatency != null && c.highInputLatency > 0) ev.push(`High input latency = ${c.highInputLatency} 帧`);
+    if (c.highInputLatency != null && c.highInputLatency > 0 && !aospInputExceedsJank) {
+      ev.push(`High input latency = ${c.highInputLatency} 帧`);
+    }
     if (frameSummary.maxInputQueueDelayMs > budgetMs) {
       ev.push(
         `OldestInputEvent → HandleInputStart 峰值延迟 ${frameSummary.maxInputQueueDelayMs.toFixed(1)}ms（${frameSummary.highInputDelayFrames} 帧超预算）`
       );
     }
-    if (inSt.maxJank > budgetMs * 0.3) ev.push(`Input 处理阶段峰值 ${inSt.maxJank.toFixed(2)}ms`);
+    if (inSt.maxJank > budgetMs * 0.3) {
+      ev.push(`Input 处理阶段中位 ${inSt.p50Jank.toFixed(2)}ms / 峰值 ${inSt.maxJank.toFixed(2)}ms`);
+    }
     findings.push({
       id: "D2",
       severity: sev,
       score: sev === "critical" ? 90 : 70,
       stageKey: "input",
       title: "D2 · 输入延迟过高（触摸事件积压或响应慢）",
-      metric: c.highInputLatency ? `${c.highInputLatency} 次高延迟` : `入队峰值 ${frameSummary.maxInputQueueDelayMs.toFixed(1)}ms`,
+      metric: !aospInputExceedsJank && c.highInputLatency ? `${c.highInputLatency} 次高延迟` : frameSummary.maxInputQueueDelayMs > budgetMs ? `入队峰值 ${frameSummary.maxInputQueueDelayMs.toFixed(1)}ms` : `处理峰值 ${inSt.maxJank.toFixed(1)}ms`,
       evidence: ev.join("；"),
       causes: "触摸事件在 InputDispatcher 队列积压未及时消费，或 View.dispatchTouchEvent / onTouchEvent 回调内存在重计算/同步调用。",
       advice: "切至本工具「🎮 Input」数据源核查 InboundQueue / WaitQueue 是否堆积；精简触摸事件回调，避免在 ACTION_MOVE 中做重逻辑。"
     });
   }
+  if (isAospInputAnomaly && c.highInputLatency != null) {
+    const evParts = [`AOSP 上报 High input latency = ${c.highInputLatency} 帧`];
+    if (aospInputExceedsJank && effJankCount != null) {
+      evParts.push(`已超过总卡顿帧数（${effJankCount} 帧）`);
+    }
+    if (frameMode === "framestats") {
+      evParts.push(`逐帧实测 Input 中位 ${inSt.p50Jank.toFixed(2)}ms / 峰值 ${inSt.maxJank.toFixed(2)}ms`);
+      if (inputTaggedFrames.length > 0 && touchFrameCount === 0) {
+        evParts.push(`近期 ${inputTaggedFrames.length} 帧均无触摸事件（InputEventId=0）`);
+      }
+    }
+    findings.push({
+      id: "D2-NOTE",
+      severity: "info",
+      score: 15,
+      stageKey: "input",
+      title: "D2 · AOSP 输入延迟计数口径说明（含三缓冲计数）",
+      metric: `AOSP 计数 ${c.highInputLatency}（已核验）`,
+      evidence: `${evParts.join("，")}。`,
+      causes: "Android 12–16 中 AOSP JankTracker 的 Number High input latency（kHighInputLatency）主要统计三缓冲（Triple-Buffering）管线状态，在流畅动画或无触摸帧上也会累加，不等同于真实触摸卡顿。",
+      advice: "已自动避免仅凭该计数报红；判断真实跟手性请以 framestats 的 Input 处理耗时与「🎮 Input」队列状态为准。"
+    });
+  }
   const anSt = stageByKey.animation;
+  const isLikelyCompose = proc.views.attachedViews != null && proc.views.attachedViews > 0 && proc.views.attachedViews <= 30;
   if (frameMode === "framestats" && (anSt.maxJank > budgetMs * 0.35 || anSt.shareJank >= 18)) {
-    const sev = anSt.maxJank > budgetMs * 0.8 || anSt.shareJank >= 30 ? "critical" : "warn";
+    const sev = capSev(anSt.shareJank >= 30 || anSt.avgJank > budgetMs * 0.45 && anSt.maxJank > budgetMs * 0.8);
+    const anEv = [
+      `卡顿帧中 Animation 阶段占比 ${anSt.shareJank.toFixed(1)}%，均值 ${anSt.avgJank.toFixed(2)}ms，峰值 ${anSt.maxJank.toFixed(2)}ms`
+    ];
+    if (c.slowUiThread != null && c.slowUiThread > 0 && anSt.avgJank >= stageByKey.measureLayout.avgJank && anSt.avgJank >= stageByKey.draw.avgJank) {
+      anEv.push(`AOSP Slow UI thread = ${c.slowUiThread} 帧（主要由本阶段驱动）`);
+    }
+    if (isLikelyCompose) {
+      anEv.push(`附加 View 仅 ${proc.views.attachedViews} 个（典型 Jetpack Compose / 单容器架构，Recomposer 重组运行于 Animation 阶段）`);
+    }
     findings.push({
       id: "D3",
       severity: sev,
       score: sev === "critical" ? 88 : 68,
       stageKey: "animation",
-      title: "D3 · 动画回调耗时偏高（Choreographer Animation）",
+      title: isLikelyCompose ? "D3 · 动画回调 / Compose 重组耗时偏高（Choreographer Animation）" : "D3 · 动画回调耗时偏高（Choreographer Animation）",
       metric: `卡顿帧均值 ${anSt.avgJank.toFixed(1)}ms / 峰值 ${anSt.maxJank.toFixed(1)}ms`,
-      evidence: `卡顿帧中 Animation 阶段占比 ${anSt.shareJank.toFixed(1)}%，均值 ${anSt.avgJank.toFixed(2)}ms，峰值 ${anSt.maxJank.toFixed(2)}ms。`,
-      causes: "属性动画 onAnimationUpdate 回调中反复触发 requestLayout() / 修改布局参数，或复杂 Lottie / 自定义动画逐帧计算过重。",
-      advice: "将动画属性改为走 RenderNode 合成的 translation/scale/alpha（ViewPropertyAnimator），避免每帧触发布局重算。"
+      evidence: `${anEv.join("；")}${idleDvfsNote}。`,
+      causes: isLikelyCompose ? "Jetpack Compose 的 Recomposer 挂载在 Choreographer.CALLBACK_ANIMATION 阶段：高频/定时 State 变更引发大范围重组（Recomposition），或不稳定参数/动画回调每帧重复计算。" : "属性动画 onAnimationUpdate 回调中反复触发 requestLayout() / 修改布局参数、复杂 Lottie/自定义动画逐帧计算过重，或 Jetpack Compose Recomposer 重组耗时高。",
+      advice: isLikelyCompose ? "使用 Layout Inspector 检查 Recomposition 计数，缩小高频 State 的读取作用域（下沉到叶子节点或使用 lambda Modifier / derivedStateOf），并对非交互态的定时状态刷新做节流。" : "将动画属性改为走 RenderNode 合成的 translation/scale/alpha（ViewPropertyAnimator），避免每帧触发布局重算；若为 Compose 页面，排查高频 State 重组范围。"
     });
   }
   const mlSt = stageByKey.measureLayout;
   if (frameMode === "framestats" && (mlSt.maxJank > budgetMs * 0.4 || mlSt.shareJank >= 22)) {
-    const sev = mlSt.maxJank > budgetMs * 0.9 || mlSt.shareJank >= 35 ? "critical" : "warn";
+    const sev = capSev(mlSt.shareJank >= 35 || mlSt.avgJank > budgetMs * 0.45 && mlSt.maxJank > budgetMs * 0.9);
     const ev = [`卡顿帧 Measure/Layout 占比 ${mlSt.shareJank.toFixed(1)}%，均值 ${mlSt.avgJank.toFixed(2)}ms，峰值 ${mlSt.maxJank.toFixed(2)}ms`];
     if (proc.views.attachedViews != null) ev.push(`当前附加 View 数 ${proc.views.attachedViews}`);
     findings.push({
@@ -2131,9 +2286,13 @@ function analyzeGfxInfo(proc, hzMode = "auto") {
   }
   const drSt = stageByKey.draw;
   const slowUiRatio = c.slowUiThread != null ? c.slowUiThread / jDenom * 100 : 0;
-  const hasDetailedUiCause = findings.some((f) => f.id === "D3" || f.id === "D4");
-  if (frameMode !== "summary" && (drSt.maxJank > budgetMs * 0.4 || drSt.shareJank >= 22) || c.slowUiThread != null && c.slowUiThread > 0 && (!hasDetailedUiCause || slowUiRatio >= 40)) {
-    const sev = drSt.maxJank > budgetMs * 0.9 || slowUiRatio >= 50 ? "critical" : "warn";
+  const hasDetailedUiCause = frameMode === "framestats" && findings.some((f) => f.id === "D3" || f.id === "D4");
+  const drawStageHeavy = frameMode !== "summary" && (drSt.maxJank > budgetMs * 0.4 || drSt.shareJank >= 22);
+  if (drawStageHeavy || c.slowUiThread != null && c.slowUiThread > 0 && !hasDetailedUiCause) {
+    const isRecordDraw = frameMode === "framestats" && drawStageHeavy;
+    const sev = capSev(
+      drawStageHeavy && (drSt.shareJank >= 35 || drSt.avgJank > budgetMs * 0.45 && drSt.maxJank > budgetMs * 0.9) || !hasDetailedUiCause && (c.slowUiThread || 0) >= 5 && slowUiRatio >= 50
+    );
     const ev = [];
     if (c.slowUiThread != null) ev.push(`Slow UI thread = ${c.slowUiThread} 帧（占卡顿帧 ${slowUiRatio.toFixed(0)}%）`);
     if (frameMode !== "summary" && drSt.maxJank > 0) {
@@ -2146,17 +2305,17 @@ function analyzeGfxInfo(proc, hzMode = "auto") {
       severity: sev,
       score: sev === "critical" ? 94 : 76,
       stageKey: "draw",
-      title: frameMode === "framestats" ? "D5 · UI 线程绘制录制过重（Record Draw）" : "D5 · 主线程 UI 渲染瓶颈（Slow UI Thread）",
-      metric: frameMode !== "summary" && drSt.maxJank > 0 ? `峰值 ${drSt.maxJank.toFixed(1)}ms` : `${c.slowUiThread} 次 Slow UI`,
+      title: isRecordDraw ? "D5 · UI 线程绘制录制过重（Record Draw）" : "D5 · 主线程 UI 渲染瓶颈（Slow UI Thread）",
+      metric: isRecordDraw || frameMode === "profile4" && drSt.maxJank > 0 ? `峰值 ${drSt.maxJank.toFixed(1)}ms` : `${c.slowUiThread} 次 Slow UI`,
       evidence: ev.join("；"),
-      causes: frameMode === "framestats" ? "自定义 View.onDraw() 耗时过长、在 onDraw 内频繁创建 Paint/Rect/Path 引发 GC、复杂文字排版/阴影或大面积无效 invalidate()。" : "UI 线程测量/布局/绘制总耗时过长（未含 framestats 细分，建议加 framestats 参数进一步区分 Measure/Layout 与 onDraw）。",
-      advice: "避免在 onDraw() 中分配对象；缩小 invalidate 脏区；使用 Layout Inspector / View Top 检查冗余不可见控件。"
+      causes: isRecordDraw ? "自定义 View.onDraw() 耗时过长、在 onDraw 内频繁创建 Paint/Rect/Path 引发 GC、复杂文字排版/阴影或大面积无效 invalidate()。" : "UI 线程（输入/动画/布局/绘制合计）总耗时过长；若当前处于仅汇总模式或历史卡顿已滑出 120 帧环形缓冲，建议复现后抓取 framestats 细分各子阶段。",
+      advice: isRecordDraw ? "避免在 onDraw() 中分配对象；缩小 invalidate 脏区；使用 Layout Inspector / View Top 检查冗余不可见控件。" : "用 Perfetto 或抓取复现瞬间的 framestats 区分主线程究竟卡在 Animation/Recomposition、Measure/Layout 还是 onDraw。"
     });
   }
   const upSt = stageByKey.syncUpload;
   const slowBmpRatio = c.slowBitmapUploads != null ? c.slowBitmapUploads / jDenom * 100 : 0;
   if (c.slowBitmapUploads != null && c.slowBitmapUploads > 0 || frameMode !== "summary" && (upSt.maxJank > Math.max(4, budgetMs * 0.3) || upSt.shareJank >= 16)) {
-    const sev = (c.slowBitmapUploads || 0) >= 5 || upSt.maxJank > budgetMs * 0.7 ? "critical" : "warn";
+    const sev = capSev((c.slowBitmapUploads || 0) >= 5 || upSt.avgJank > budgetMs * 0.35 && upSt.maxJank > budgetMs * 0.7);
     const ev = [];
     if (c.slowBitmapUploads != null && c.slowBitmapUploads > 0) {
       ev.push(`Slow bitmap uploads = ${c.slowBitmapUploads} 帧（占卡顿帧 ${slowBmpRatio.toFixed(0)}%）`);
@@ -2177,32 +2336,41 @@ function analyzeGfxInfo(proc, hzMode = "auto") {
     });
   }
   const isSt = stageByKey.issueCmd;
+  const swSt = stageByKey.swapBuffers;
+  const swWait = stageByKey.syncWait;
+  const gpuWaitSt = stageByKey.gpuWait;
   const slowIssRatio = c.slowIssueDrawCommands != null ? c.slowIssueDrawCommands / jDenom * 100 : 0;
-  if (c.slowIssueDrawCommands != null && c.slowIssueDrawCommands > 0 && (slowIssRatio >= 15 || c.slowIssueDrawCommands >= 5) || frameMode !== "summary" && (isSt.maxJank > budgetMs * 0.4 || isSt.shareJank >= 22)) {
-    const sev = isSt.maxJank > budgetMs * 0.85 || slowIssRatio >= 40 ? "critical" : "warn";
+  const issueStageSustained = frameMode !== "summary" && (isSt.avgJank >= budgetMs * 0.28 || isSt.p50Jank >= budgetMs * 0.25 || isSt.shareJank >= 20);
+  const issueStageSpike = frameMode !== "summary" && isSt.maxJank > Math.max(budgetMs * 0.65, effectiveBudgetMs * 0.55);
+  const gpuOrSwapExplainsSlowDraw = frameMode === "framestats" && (gpuWaitSt.validCount > 0 && (gpuWaitSt.shareJank >= 25 || gpuWaitSt.maxJank > effectiveBudgetMs * 0.5) || swSt.shareJank >= 20 || frameSummary.highDequeueFrames > 0);
+  const aospSlowIssueTrigger = c.slowIssueDrawCommands != null && (c.slowIssueDrawCommands >= 5 || c.slowIssueDrawCommands >= 2 && slowIssRatio >= 25);
+  if (issueStageSustained || issueStageSpike || aospSlowIssueTrigger && (frameMode !== "framestats" || !gpuOrSwapExplainsSlowDraw)) {
+    const sev = capSev(
+      issueStageSustained && (isSt.maxJank > budgetMs * 0.85 || isSt.shareJank >= 25) || frameMode === "summary" && (c.slowIssueDrawCommands || 0) >= 5 && slowIssRatio >= 40
+    );
     const ev = [];
     if (c.slowIssueDrawCommands != null && c.slowIssueDrawCommands > 0) {
-      ev.push(`Slow issue draw commands = ${c.slowIssueDrawCommands} 帧（占卡顿帧 ${slowIssRatio.toFixed(0)}%）`);
+      ev.push(`AOSP Slow issue draw commands = ${c.slowIssueDrawCommands} 帧（占卡顿帧 ${slowIssRatio.toFixed(0)}%）`);
     }
     if (frameMode !== "summary" && isSt.maxJank > 0) {
-      ev.push(`IssueDrawCommands 卡顿帧均值 ${isSt.avgJank.toFixed(2)}ms / 峰值 ${isSt.maxJank.toFixed(2)}ms（占比 ${isSt.shareJank.toFixed(0)}%）`);
+      ev.push(`纯 IssueDrawCommands 卡顿帧中位 ${isSt.p50Jank.toFixed(2)}ms / 均值 ${isSt.avgJank.toFixed(2)}ms / 峰值 ${isSt.maxJank.toFixed(2)}ms（占比 ${isSt.shareJank.toFixed(0)}%）`);
     }
     findings.push({
       id: "D7",
       severity: sev,
       score: sev === "critical" ? 91 : 73,
       stageKey: "issueCmd",
-      title: "D7 · RenderThread 指令下发瓶颈（IssueDrawCommands）",
-      metric: isSt.maxJank > 0 ? `峰值 ${isSt.maxJank.toFixed(1)}ms` : `${c.slowIssueDrawCommands} 次下发慢`,
-      evidence: ev.join("；"),
-      causes: "单帧绘制指令（DrawCall）过多、过度绘制严重、复杂 Shader/实时模糊（Blur/RenderEffect）/圆角裁剪（clipPath）/saveLayer 导致渲染管线频繁切换。",
-      advice: "开启「调试 GPU 过度绘制」精简重叠背景；合并同类绘制，避免在大列表项中使用实时模糊与非矩形 clipPath。"
+      title: frameMode === "summary" ? "D7 · RenderThread 下发与绘制阶段偏慢（含指令下发/GPU）" : "D7 · RenderThread 指令下发瓶颈（IssueDrawCommands）",
+      metric: isSt.maxJank > 0 ? `均值 ${isSt.avgJank.toFixed(1)}ms / 峰值 ${isSt.maxJank.toFixed(1)}ms` : `${c.slowIssueDrawCommands} 次下发慢`,
+      evidence: `${ev.join("；")}${idleDvfsNote}`,
+      causes: frameMode === "summary" ? "AOSP 汇总口径的 Slow issue draw commands 涵盖 IssueDrawCommandsStart → FrameCompleted（指令下发 + Swap + GPU 等待）；需抓取 framestats 区分是 DrawCall/Shader 指令提交慢还是 GPU 渲染慢。" : "单帧绘制指令（DrawCall）过多、过度绘制、复杂 Shader/实时模糊（Blur/RenderEffect）/圆角裁剪（clipPath）/saveLayer 导致管线切换；若仅在静默定时唤醒出现，也可能是 CPU/GPU 处于低频省电态（DVFS）放大了提交耗时。",
+      advice: "开启「调试 GPU 过度绘制」精简重叠背景与离屏 saveLayer/Scratch Texture；若处于静默冷帧场景，建议在正常滑动交互热态下抓取 framestats 复核真实开销。"
     });
   }
-  const swSt = stageByKey.swapBuffers;
-  const swWait = stageByKey.syncWait;
   if (frameMode !== "summary" && (swSt.maxJank > budgetMs * 0.4 || swSt.shareJank >= 20 || frameSummary.highDequeueFrames > 0 || swWait.maxJank > budgetMs * 0.35)) {
-    const sev = frameSummary.maxDequeueMs > budgetMs * 0.8 || swSt.maxJank > budgetMs * 0.9 || swWait.maxJank > budgetMs * 0.8 ? "critical" : "warn";
+    const sev = capSev(
+      frameSummary.highDequeueFrames >= 3 && frameSummary.maxDequeueMs > budgetMs * 0.8 || swSt.avgJank > budgetMs * 0.45 && swSt.maxJank > budgetMs * 0.9 || swWait.avgJank > budgetMs * 0.45 && swWait.maxJank > budgetMs * 0.8
+    );
     const ev = [];
     if (swSt.maxJank > 0) {
       ev.push(`SwapBuffers 卡顿帧均值 ${swSt.avgJank.toFixed(2)}ms / 峰值 ${swSt.maxJank.toFixed(2)}ms（占比 ${swSt.shareJank.toFixed(0)}%）`);
@@ -2223,11 +2391,12 @@ function analyzeGfxInfo(proc, hzMode = "auto") {
       advice: "切至本工具「🖥 SurfaceFlinger」检查图层是否降级为 CLIENT（GPU）合成以及「⏱ VSync」调度状态；同时排查 GPU 渲染负载与温控降频。"
     });
   }
-  const gpuP90 = proc.gpuPercentiles.p90 != null ? proc.gpuPercentiles.p90 : frameSummary.gpuP90;
-  const gpuP95 = proc.gpuPercentiles.p95;
-  const gpuWaitSt = stageByKey.gpuWait;
+  const gpuP90 = useRecentOnly ? frameSummary.gpuP90 : proc.gpuPercentiles.p90 != null ? proc.gpuPercentiles.p90 : frameSummary.gpuP90;
+  const gpuP95 = useRecentOnly ? null : proc.gpuPercentiles.p95;
   if (gpuP90 != null && gpuP90 > budgetMs * 0.85 || gpuP95 != null && gpuP95 > budgetMs * 1.1 || frameSummary.gpuMax != null && frameSummary.gpuMax > effectiveBudgetMs * 1.6 || frameMode === "framestats" && gpuWaitSt.validCount > 0 && (gpuWaitSt.maxJank > effectiveBudgetMs * 0.5 || gpuWaitSt.shareJank >= 25)) {
-    const sev = gpuP90 != null && gpuP90 > effectiveBudgetMs * 1.2 || gpuP95 != null && gpuP95 > effectiveBudgetMs * 1.6 || gpuWaitSt.maxJank > effectiveBudgetMs ? "critical" : "warn";
+    const sev = capSev(
+      gpuP90 != null && gpuP90 > effectiveBudgetMs * 1.2 || gpuP95 != null && gpuP95 > effectiveBudgetMs * 1.6 || gpuWaitSt.avgJank > effectiveBudgetMs * 0.55 && gpuWaitSt.maxJank > effectiveBudgetMs
+    );
     const ev = [];
     if (proc.gpuPercentiles.p90 != null) {
       ev.push(
@@ -2235,7 +2404,7 @@ function analyzeGfxInfo(proc, hzMode = "auto") {
       );
     }
     if (gpuWaitSt.validCount > 0 && gpuWaitSt.maxJank > 0) {
-      ev.push(`Swap 后 GPU 执行等待均值 ${gpuWaitSt.avgJank.toFixed(2)}ms / 峰值 ${gpuWaitSt.maxJank.toFixed(2)}ms（占卡顿帧 ${gpuWaitSt.shareJank.toFixed(0)}%）`);
+      ev.push(`Swap 后 GPU 执行等待中位 ${gpuWaitSt.p50Jank.toFixed(2)}ms / 均值 ${gpuWaitSt.avgJank.toFixed(2)}ms / 峰值 ${gpuWaitSt.maxJank.toFixed(2)}ms（占卡顿帧 ${gpuWaitSt.shareJank.toFixed(0)}%）`);
     } else if (frameSummary.gpuMax != null) {
       ev.push(`逐帧 GpuCompleted 耗时峰值 ${frameSummary.gpuMax.toFixed(1)}ms`);
     }
@@ -2246,9 +2415,9 @@ function analyzeGfxInfo(proc, hzMode = "auto") {
       stageKey: gpuWaitSt.validCount > 0 ? "gpuWait" : "issueCmd",
       title: "D9 · GPU 渲染耗时逼近或超出帧预算",
       metric: gpuP90 != null ? `GPU P90 ${gpuP90.toFixed(1)}ms` : `GPU 等待峰值 ${gpuWaitSt.maxJank.toFixed(1)}ms`,
-      evidence: ev.join("；"),
-      causes: "GPU 填充率或片元着色器负载过高（多层半透明叠加、全屏高斯模糊、高分屏 Overdraw）或设备发热导致 GPU 降频。",
-      advice: "降低 Overdraw 与透明图层叠加；检查 GPU 显存与纹理尺寸；在真机观察 GPU 频率是否被温控限频。"
+      evidence: `${ev.join("；")}${idleDvfsNote}`,
+      causes: "GPU 填充率或片元着色器负载过高（多层半透明叠加、全屏高斯模糊、高分屏 Overdraw），或设备发热/静默省电导致 GPU 降频。",
+      advice: "降低 Overdraw 与透明图层叠加；检查 GPU 显存与纹理尺寸；在真机观察 GPU 频率是否处于温控限频或静默低频态。"
     });
   }
   if (proc.views.attachedViews != null && proc.views.attachedViews >= 350) {
@@ -2279,7 +2448,38 @@ function analyzeGfxInfo(proc, hzMode = "auto") {
       advice: "核查图片缓存上限与大图尺寸；及时释放不可见页面持有的离屏缓冲与硬件层。"
     });
   }
-  if (c.frameDeadlineMissed != null && c.frameDeadlineMissed > 0 && findings.length === 0) {
+  if (isIdlePeriodic && idlePeriodicGapMs != null) {
+    findings.push({
+      id: "D10-IDLE",
+      severity: "info",
+      score: 55,
+      stageKey: null,
+      title: "D10 · 无触摸静默定时刷新（低频冷帧放大耗时）",
+      metric: `每 ~${(idlePeriodicGapMs / 1e3).toFixed(1)}s 刷新 1 帧`,
+      evidence: `近期 ${jankFramesList.length} 个卡顿帧均无触摸输入（InputEventId=0），相邻卡顿帧中位间隔 ${(idlePeriodicGapMs / 1e3).toFixed(2)}s，期间设备回落低刷/低频省电态（DVFS）。`,
+      causes: "应用在无用户交互的前台静默期仍存在周期性 UI 状态刷新（如定时轮询流量/网速/状态或定时动画）。静默期间 CPU/GPU 已降频，单次定时唤醒需在冷频下完成重组与渲染，易超出 16.5ms 截止期而被记为卡顿。",
+      advice: "降低静默态 UI 刷新频率，或在 Compose/View 中缩小定时状态更新的局部重绘作用域；确认页面不可见或息屏时停止定时刷新任务。"
+    });
+  }
+  if (!useRecentOnly && (historyInfo.isAccumulated || historyInfo.divergenceKind != null)) {
+    const metricParts = [];
+    if (historyInfo.statsDurationLabel) metricParts.push(`已累积 ${historyInfo.statsDurationLabel}`);
+    if (historyInfo.divergenceKind != null && historyInfo.summaryJankPct != null && historyInfo.recentJankPct != null) {
+      metricParts.push(`汇总 ${historyInfo.summaryJankPct.toFixed(1)}% vs 近期 ${historyInfo.recentJankPct.toFixed(1)}%`);
+    }
+    findings.push({
+      id: "D10-HIST",
+      severity: "info",
+      score: 52,
+      stageKey: null,
+      title: historyInfo.divergenceKind != null ? "D10 · 历史汇总与近期逐帧背离（存在历史堆积）" : "D10 · 统计窗口跨度较长（存在历史堆积风险）",
+      metric: metricParts.join(" · ") || `${summaryTotal ?? 0} 帧累积`,
+      evidence: historyInfo.warningText || "汇总数据为自 Stats since 起的进程生命周期累加值。",
+      causes: "AOSP 的 Total / Janky / P50–P99 与 Jank 分类计数器在进程存活期间持续累积（不随页面切换自动清零），而 framestats 仅保留最近 ~120 帧环形缓冲，二者可能出现脏账拉高或稀释背离。",
+      advice: "点击工具栏「🧹 重置统计 (reset)」清零历史计数，在手机上复现目标场景后再重新抓取；或在顶部切换「仅近期逐帧」口径屏蔽历史累积。"
+    });
+  }
+  if (c.frameDeadlineMissed != null && c.frameDeadlineMissed > 0 && !findings.some((f) => f.severity === "critical" || f.severity === "warn")) {
     findings.push({
       id: "D10-DL",
       severity: "warn",
@@ -2292,12 +2492,12 @@ function analyzeGfxInfo(proc, hzMode = "auto") {
       advice: "使用 adb shell dumpsys gfxinfo <包名> framestats 抓取逐帧明细，查看多阶段叠加耗时与 FrameDeadline 差值。"
     });
   }
-  if (!findings.length) {
+  if (!findings.some((f) => f.severity === "critical" || f.severity === "warn")) {
     findings.push(
       isIdleZero ? {
         id: "OK",
         severity: "ok",
-        score: 0,
+        score: 25,
         stageKey: null,
         title: "统计周期内无渲染帧（静默/后台进程）",
         metric: "0 帧",
@@ -2307,7 +2507,7 @@ function analyzeGfxInfo(proc, hzMode = "auto") {
       } : {
         id: "OK",
         severity: "ok",
-        score: 0,
+        score: 25,
         stageKey: null,
         title: "未检测到明显渲染瓶颈",
         metric: `Janky ${effJankPct.toFixed(1)}%`,
@@ -2320,6 +2520,8 @@ function analyzeGfxInfo(proc, hzMode = "auto") {
   findings.sort((a, b) => b.score - a.score);
   return {
     frameMode,
+    scopeMode,
+    historyInfo,
     budgetMs,
     deadlineBudgetMs: detectedDeadlineMs,
     hzLabel,
@@ -2342,12 +2544,12 @@ function analyzeGfxInfo(proc, hzMode = "auto") {
     findings
   };
 }
-function summarizeProcessesForComparison(processes, hzMode = "auto") {
+function summarizeProcessesForComparison(processes, hzMode = "auto", uptimeMs) {
   return processes.map((proc, idx) => {
-    const a = analyzeGfxInfo(proc, hzMode);
-    const primary = a.findings[0];
+    const a = analyzeGfxInfo(proc, hzMode, { uptimeMs });
+    const primary = a.findings.find((f) => f.severity === "critical" || f.severity === "warn");
     let topCauseTag = "流畅";
-    if (primary && primary.id !== "OK") {
+    if (primary) {
       topCauseTag = primary.title.replace(/^D\d+(?:-[A-Z]+)?\s*·\s*/, "").split("（")[0];
     }
     return {
@@ -2372,6 +2574,39 @@ function summarizeProcessesForComparison(processes, hzMode = "auto") {
       topCauseTag
     };
   });
+}
+const VALID_PKG_RE = /^[A-Za-z0-9_.:-]+$/;
+function isResettableProcessName(name) {
+  if (!name) return false;
+  const s = name.trim();
+  return s.length > 0 && VALID_PKG_RE.test(s) && s !== "当前粘贴数据" && s !== "未知进程";
+}
+async function runGfxInfoReset(pkgRaw, ctx) {
+  const pkg = (pkgRaw || "").trim();
+  if (!isResettableProcessName(pkg)) {
+    ctx.showToast("请先填写有效的「目标包名」（如 com.example.app），Android 的 gfxinfo reset 需指定具体包名", "error");
+    return false;
+  }
+  ctx.setTargetParam("target", pkg);
+  ctx.showToast(`正在重置 ${pkg} 的 gfxinfo 历史统计 …`, "success");
+  const res = await ctx.runDeviceCommand({
+    bridgeQuery: `target=${encodeURIComponent(pkg)}&reset=1`,
+    usbArgs: ["dumpsys", "gfxinfo", pkg, "reset"],
+    label: `gfxinfo ${pkg} reset`
+  });
+  if (!res.ok) {
+    ctx.showToast(res.error || `重置 ${pkg} 失败`, "error");
+    return false;
+  }
+  if (/No process found/i.test(res.stdout || "")) {
+    ctx.showToast(`设备上未找到运行中的进程 ${pkg}，请确认应用已启动`, "error");
+    return false;
+  }
+  ctx.showToast(
+    `✅ 已重置 ${pkg} 历史统计${res.serial ? `（设备 ${res.serial}）` : ""}！请在手机上操作目标场景后点击「📡 重新抓取」。`,
+    "success"
+  );
+  return true;
 }
 function fmtMs(v, digits = 2) {
   if (v == null || !Number.isFinite(v)) return "—";
@@ -2506,6 +2741,7 @@ class GfxViewController {
   procQuery = "";
   selectedProcIdx = 0;
   hzMode = "auto";
+  scopeMode = "auto";
   frameFilter = "all";
   frameSort = "index";
   histMode = "cpu";
@@ -2518,6 +2754,7 @@ class GfxViewController {
     this.procQuery = "";
     this.selectedProcIdx = 0;
     this.hzMode = "auto";
+    this.scopeMode = "auto";
     this.frameFilter = "all";
     this.frameSort = "index";
     this.histMode = "cpu";
@@ -2534,7 +2771,10 @@ class GfxViewController {
       const fStr = p.frames.length ? ` · ${p.frames.length} 逐帧` : p.totalFrames != null ? ` · ${p.totalFrames} 帧` : "";
       return `<option value="${i}"${i === this.selectedProcIdx ? " selected" : ""}>${esc(p.processName + (p.pid != null ? ` (pid ${p.pid})` : "") + jStr + fStr)}</option>`;
     }).join("");
-    toolbarEl.innerHTML = `<span class="it-title">📊 GfxInfo / 渲染性能</span>` + (multiProc ? `<span class="gfx-mode-switch"><button type="button" class="gfx-tab-btn${this.viewMode === "overview" ? " active" : ""}" data-gfx-mode="overview">🌐 全进程对比 (${model.processes.length})</button><button type="button" class="gfx-tab-btn${this.viewMode === "detail" ? " active" : ""}" data-gfx-mode="detail">📦 单进程详诊</button></span>` : "") + (multiProc && this.viewMode === "detail" ? `<span class="plg-lbl">进程：<select class="plg-sel" data-gfx-proc="1">${procOptions}</select></span>` : "") + `<span class="plg-lbl">刷新率预算：<select class="plg-sel" data-gfx-hz="1"><option value="auto"${this.hzMode === "auto" ? " selected" : ""}>自动识别（优先 FrameInterval / 默认 60Hz）</option><option value="60"${this.hzMode === "60" ? " selected" : ""}>60 Hz（16.67 ms）</option><option value="90"${this.hzMode === "90" ? " selected" : ""}>90 Hz（11.11 ms）</option><option value="120"${this.hzMode === "120" ? " selected" : ""}>120 Hz（8.33 ms）</option><option value="144"${this.hzMode === "144" ? " selected" : ""}>144 Hz（6.94 ms）</option></select></span>` + (this.viewMode === "detail" ? `<span class="plg-lbl">帧筛选：<select class="plg-sel" data-gfx-filter="1"><option value="all"${this.frameFilter === "all" ? " selected" : ""}>全部帧</option><option value="jank"${this.frameFilter === "jank" ? " selected" : ""}>仅卡顿帧 (&gt;预算)</option><option value="severe"${this.frameFilter === "severe" ? " selected" : ""}>严重卡顿 (&gt;2×预算)</option></select></span>` : "") + `<span class="spacer" style="flex:1"></span><button class="btn small" type="button" data-gfx-export="1" title="导出包含耗时拆解与根因诊断结论的 JSON 报告">⬇ 导出报告</button><button class="btn small" type="button" data-gfx-reinput="1">✎ 重新输入</button>`;
+    const curProc = model.processes[this.selectedProcIdx] || model.processes[0];
+    const recentFrameCount = curProc ? curProc.frames.length || curProc.profileRows.length : 0;
+    const resetPkg = curProc && isResettableProcessName(curProc.processName) ? curProc.processName : typeof ctx.getTargetParams().target === "string" ? ctx.getTargetParams().target.trim() : "";
+    toolbarEl.innerHTML = `<span class="it-title">📊 GfxInfo / 渲染性能</span>` + (multiProc ? `<span class="gfx-mode-switch"><button type="button" class="gfx-tab-btn${this.viewMode === "overview" ? " active" : ""}" data-gfx-mode="overview">🌐 全进程对比 (${model.processes.length})</button><button type="button" class="gfx-tab-btn${this.viewMode === "detail" ? " active" : ""}" data-gfx-mode="detail">📦 单进程详诊</button></span>` : "") + (multiProc && this.viewMode === "detail" ? `<span class="plg-lbl">进程：<select class="plg-sel" data-gfx-proc="1">${procOptions}</select></span>` : "") + `<span class="plg-lbl">刷新率预算：<select class="plg-sel" data-gfx-hz="1"><option value="auto"${this.hzMode === "auto" ? " selected" : ""}>自动识别（优先 FrameInterval / 默认 60Hz）</option><option value="60"${this.hzMode === "60" ? " selected" : ""}>60 Hz（16.67 ms）</option><option value="90"${this.hzMode === "90" ? " selected" : ""}>90 Hz（11.11 ms）</option><option value="120"${this.hzMode === "120" ? " selected" : ""}>120 Hz（8.33 ms）</option><option value="144"${this.hzMode === "144" ? " selected" : ""}>144 Hz（6.94 ms）</option></select></span>` + (this.viewMode === "detail" && recentFrameCount > 0 ? `<span class="plg-lbl">口径：<select class="plg-sel" data-gfx-scope="1" title="汇总统计会随进程生命周期累积；切换「仅近 N 帧」可屏蔽历史堆积"><option value="auto"${this.scopeMode === "auto" ? " selected" : ""}>综合（汇总 + 逐帧）</option><option value="recent"${this.scopeMode === "recent" ? " selected" : ""}>仅近 ${recentFrameCount} 帧（排除历史堆积）</option></select></span>` : "") + (this.viewMode === "detail" ? `<span class="plg-lbl">帧筛选：<select class="plg-sel" data-gfx-filter="1"><option value="all"${this.frameFilter === "all" ? " selected" : ""}>全部帧</option><option value="jank"${this.frameFilter === "jank" ? " selected" : ""}>仅卡顿帧 (&gt;预算)</option><option value="severe"${this.frameFilter === "severe" ? " selected" : ""}>严重卡顿 (&gt;2×预算)</option></select></span>` : "") + `<span class="spacer" style="flex:1"></span>` + (this.viewMode === "detail" ? `<button class="btn small gfx-reset-btn" type="button" data-gfx-reset="1" title="${esc(resetPkg ? `执行 dumpsys gfxinfo ${resetPkg} reset 清零该包历史计数，避免历史堆积污染` : "先填写目标包名后执行 gfxinfo reset 清零历史计数")}">🧹 重置统计 (reset)</button><button class="btn small" type="button" data-gfx-regrab="1" title="${esc(resetPkg ? `立即重新抓取 ${resetPkg} 的 dumpsys gfxinfo` : "立即从设备重新抓取 dumpsys gfxinfo")}">📡 重新抓取</button>` : "") + `<button class="btn small" type="button" data-gfx-export="1" title="导出包含耗时拆解与根因诊断结论的 JSON 报告">⬇ 导出报告</button><button class="btn small" type="button" data-gfx-reinput="1">✎ 重新输入</button>`;
     toolbarEl.querySelectorAll("[data-gfx-mode]").forEach((btn) => {
       btn.addEventListener("click", () => {
         this.viewMode = btn.getAttribute("data-gfx-mode") || "detail";
@@ -2550,9 +2790,22 @@ class GfxViewController {
       this.hzMode = e.target.value || "auto";
       ctx.requestRerender();
     });
+    toolbarEl.querySelector("[data-gfx-scope]")?.addEventListener("change", (e) => {
+      this.scopeMode = e.target.value || "auto";
+      ctx.requestRerender();
+    });
     toolbarEl.querySelector("[data-gfx-filter]")?.addEventListener("change", (e) => {
       this.frameFilter = e.target.value || "all";
       ctx.requestRerender();
+    });
+    toolbarEl.querySelector("[data-gfx-reset]")?.addEventListener("click", () => {
+      void runGfxInfoReset(resetPkg, ctx);
+    });
+    toolbarEl.querySelector("[data-gfx-regrab]")?.addEventListener("click", () => {
+      if (isResettableProcessName(resetPkg)) {
+        ctx.setTargetParam("target", resetPkg);
+      }
+      void ctx.grabFromDevice();
     });
     toolbarEl.querySelector("[data-gfx-export]")?.addEventListener("click", () => this.exportReport(ctx));
     toolbarEl.querySelector("[data-gfx-reinput]")?.addEventListener("click", () => ctx.toggleInputPanel());
@@ -2560,7 +2813,7 @@ class GfxViewController {
   renderOverview(el, model, ctx) {
     const esc = ctx.escHtml;
     const escAttr = ctx.escAttr;
-    const rows = summarizeProcessesForComparison(model.processes, this.hzMode);
+    const rows = summarizeProcessesForComparison(model.processes, this.hzMode, model.uptimeMs);
     const totalFramesAll = rows.reduce((a, r) => a + r.totalFrames, 0);
     const totalJankAll = rows.reduce((a, r) => a + r.jankyFrames, 0);
     const badProcs = rows.filter((r) => r.verdictLevel !== "ok");
@@ -2759,12 +3012,14 @@ class GfxViewController {
     }
     if (this.selectedProcIdx < 0 || this.selectedProcIdx >= model.processes.length) this.selectedProcIdx = 0;
     const proc = model.processes[this.selectedProcIdx];
-    const analysis = analyzeGfxInfo(proc, this.hzMode);
+    const analysis = analyzeGfxInfo(proc, this.hzMode, { uptimeMs: model.uptimeMs, scopeMode: this.scopeMode });
     this.lastProc = proc;
     this.lastAnalysis = analysis;
     const esc = ctx.escHtml;
     const escAttr = ctx.escAttr;
     const b = analysis.budgetMs;
+    const hist = analysis.historyInfo;
+    const resetPkg = isResettableProcessName(proc.processName) ? proc.processName : typeof ctx.getTargetParams().target === "string" ? ctx.getTargetParams().target.trim() : "";
     let html = "";
     html += `<div class="gfx-banner ${analysis.verdict.level}">`;
     if (model.processes.length > 1) {
@@ -2772,8 +3027,8 @@ class GfxViewController {
     }
     html += `<span class="gfx-verdict-badge ${analysis.verdict.level}">${esc(analysis.verdict.label)}</span>`;
     html += '<div class="gfx-banner-meta">';
-    html += `<div class="gfx-banner-title">${esc(proc.processName)}${proc.pid != null ? ` <span class="kv-hash">pid ${proc.pid}</span>` : ""}${proc.pipeline ? ` <span class="kv-tag">${esc(proc.pipeline)}</span>` : ""}</div>`;
-    html += `<div class="gfx-banner-sub">${esc(analysis.verdict.desc)} · 刷新周期 <b>${b.toFixed(2)}ms</b>（${esc(analysis.hzLabel)}，${esc(analysis.hzSource)}）${analysis.deadlineBudgetMs != null && Math.abs(analysis.deadlineBudgetMs - b) > 0.5 ? ` · FrameDeadline 中位预算 <b>${analysis.deadlineBudgetMs.toFixed(2)}ms</b>` : ""}</div>`;
+    html += `<div class="gfx-banner-title">${esc(proc.processName)}${proc.pid != null ? ` <span class="kv-hash">pid ${proc.pid}</span>` : ""}${proc.pipeline ? ` <span class="kv-tag">${esc(proc.pipeline)}</span>` : ""}${analysis.scopeMode === "recent" ? ` <span class="gfx-scope-pill">📌 仅近 ${analysis.frames.length} 帧口径</span>` : ""}</div>`;
+    html += `<div class="gfx-banner-sub">${esc(analysis.verdict.desc)} · 刷新周期 <b>${b.toFixed(2)}ms</b>（${esc(analysis.hzLabel)}，${esc(analysis.hzSource)}）${analysis.deadlineBudgetMs != null && Math.abs(analysis.deadlineBudgetMs - b) > 0.5 ? ` · FrameDeadline 中位预算 <b>${analysis.deadlineBudgetMs.toFixed(2)}ms</b>` : ""}${hist.statsDurationLabel ? ` · 统计已累积 <b>${esc(hist.statsDurationLabel)}</b>` : ""}</div>`;
     html += '</div><div class="gfx-cap-tags">';
     html += `<span class="gfx-cap${proc.totalFrames != null ? " on" : ""}">汇总统计</span>`;
     html += `<span class="gfx-cap${proc.frames.length ? " on" : ""}">framestats (${proc.frames.length})</span>`;
@@ -2781,6 +3036,27 @@ class GfxViewController {
     html += `<span class="gfx-cap${proc.gpuPercentiles.p90 != null ? " on" : ""}">GPU 百分位</span>`;
     html += `<span class="gfx-cap${proc.histogram.length ? " on" : ""}">HISTOGRAM</span>`;
     html += "</div></div>";
+    if (analysis.scopeMode === "recent") {
+      html += '<div class="gfx-hist-bar recent">';
+      html += `<span class="gfx-hist-msg">📌 当前已切换为 <b>仅近期 ${analysis.frames.length} 帧</b> 口径，已屏蔽历史累积计数与历史百分位${hist.summaryJankPct != null ? `（原历史汇总卡顿率 ${hist.summaryJankPct.toFixed(1)}% / ${proc.totalFrames ?? "—"} 帧${hist.statsDurationLabel ? `，累积 ${esc(hist.statsDurationLabel)}` : ""}）` : ""}。</span>`;
+      html += '<div class="gfx-hist-actions">';
+      html += '<button type="button" class="gfx-hist-btn" data-gfx-switch-scope="auto">恢复综合口径</button>';
+      if (isResettableProcessName(resetPkg)) {
+        html += `<button type="button" class="gfx-hist-btn warn" data-gfx-inline-reset="1">🧹 重置统计 (reset)</button>`;
+      }
+      html += "</div></div>";
+    } else if (hist.isAccumulated || hist.divergenceKind != null) {
+      html += '<div class="gfx-hist-bar">';
+      html += `<span class="gfx-hist-msg">⚠️ <b>历史数据堆积提示：</b>${esc(hist.warningText || "")}</span>`;
+      html += '<div class="gfx-hist-actions">';
+      if (analysis.frames.length > 0) {
+        html += `<button type="button" class="gfx-hist-btn" data-gfx-switch-scope="recent">切换仅近 ${analysis.frames.length} 帧</button>`;
+      }
+      if (isResettableProcessName(resetPkg)) {
+        html += `<button type="button" class="gfx-hist-btn warn" data-gfx-inline-reset="1">🧹 重置统计 (reset)</button>`;
+      }
+      html += "</div></div>";
+    }
     html += '<div class="gfx-kpi-grid">';
     const jankCls = analysis.effJankPct >= 15 ? "bad" : analysis.effJankPct >= 5 ? "warn" : "ok";
     html += `<div class="gfx-kpi"><div class="gfx-kpi-k"><span>总帧数 / 卡顿帧</span></div><div class="gfx-kpi-v ${jankCls}">${analysis.effJankPct.toFixed(2)}%</div><div class="gfx-kpi-sub">${analysis.effJankCount ?? "—"} / ${analysis.effTotal ?? "—"} 帧${proc.jankyLegacyPct != null ? ` · legacy ${proc.jankyLegacyPct.toFixed(1)}%` : ""}</div></div>`;
@@ -2972,6 +3248,17 @@ class GfxViewController {
         if (k) this.renderCounterDoc(k, proc.counters[k], analysis.effJankCount, ctx);
       });
     });
+    el.querySelectorAll("[data-gfx-switch-scope]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.scopeMode = btn.getAttribute("data-gfx-switch-scope") || "auto";
+        ctx.requestRerender();
+      });
+    });
+    el.querySelectorAll("[data-gfx-inline-reset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        void runGfxInfoReset(resetPkg, ctx);
+      });
+    });
     el.querySelectorAll("[data-stage-key]").forEach((node) => {
       node.addEventListener("click", () => {
         const k = node.getAttribute("data-stage-key");
@@ -3152,6 +3439,16 @@ const gfxInfoPlugin = {
       label: "包含逐帧 framestats",
       title: "附加 framestats 参数可获取最近 120 帧的纳秒级分阶段耗时 CSV（强烈推荐，需要填包名）",
       defaultValue: true
+    },
+    {
+      kind: "button",
+      name: "resetStats",
+      label: "🧹 重置统计 (reset)",
+      title: "执行 adb shell dumpsys gfxinfo <包名> reset 清零历史累积计数（需填写目标包名），操作完目标场景后再点「从设备抓取」",
+      onClick: async (ctx) => {
+        const target = typeof ctx.getTargetParams().target === "string" ? ctx.getTargetParams().target.trim() : "";
+        await runGfxInfoReset(target, ctx);
+      }
     }
   ],
   perspective: {
@@ -3220,7 +3517,7 @@ function fallbackEscHtml(v) {
 function fallbackEscAttr(v) {
   return fallbackEscHtml(v).replace(/'/g, "&#39;");
 }
-function createHostContext(getLegacy, getTargetParams, requestRerender) {
+function createHostContext(pluginId, getLegacy, getTargetParams, setTargetParam, requestRerender) {
   return {
     get appVersion() {
       return getLegacy()?.appVersion || "v1.61";
@@ -3274,6 +3571,20 @@ function createHostContext(getLegacy, getTargetParams, requestRerender) {
       setTimeout(() => URL.revokeObjectURL(url), 1e3);
     },
     getTargetParams,
+    setTargetParam,
+    async runDeviceCommand(opts) {
+      const legacy = getLegacy();
+      if (!legacy || typeof legacy.runPluginCommand !== "function") {
+        return { ok: false, error: "当前宿主环境不支持设备命令执行" };
+      }
+      return await legacy.runPluginCommand(pluginId, opts.bridgeQuery, opts.usbArgs, opts.label);
+    },
+    async grabFromDevice() {
+      const legacy = getLegacy();
+      if (legacy && typeof legacy.grabFromDevice === "function") {
+        await legacy.grabFromDevice();
+      }
+    },
     requestRerender
   };
 }
@@ -3288,8 +3599,10 @@ class DumpsysPluginHost {
   }
   getCtx(pluginId) {
     return createHostContext(
+      pluginId,
       () => this.getLegacy(),
       () => this.readTargetParams(pluginId),
+      (name, value) => this.writeTargetParam(pluginId, name, value),
       () => this.renderActive(pluginId)
     );
   }
@@ -3387,18 +3700,36 @@ class DumpsysPluginHost {
     const ctx = this.getCtx(ds);
     box.innerHTML = plugin.targetFields.map((f) => {
       const inputId = `plg-field-${ds}-${f.name}`;
+      if (f.kind === "button") {
+        return `<button type="button" class="btn small" id="${ctx.escAttr(inputId)}" data-plg-btn="${ctx.escAttr(f.name)}" title="${ctx.escAttr(f.title || "")}">${ctx.escHtml(f.label)}</button>`;
+      }
       if (f.kind === "checkbox") {
         const checked = f.defaultValue ? " checked" : "";
         return `<label class="plugin-target-check" title="${ctx.escAttr(f.title || "")}"><input type="checkbox" id="${ctx.escAttr(inputId)}" data-plg-field="${ctx.escAttr(f.name)}"${checked} /><span>${ctx.escHtml(f.label)}</span></label>`;
       }
       return `<label for="${ctx.escAttr(inputId)}">${ctx.escHtml(f.label)}</label><input type="text" id="${ctx.escAttr(inputId)}" data-plg-field="${ctx.escAttr(f.name)}" placeholder="${ctx.escAttr(f.placeholder || "")}" value="${ctx.escAttr(typeof f.defaultValue === "string" ? f.defaultValue : "")}" autocomplete="off" spellcheck="false" />`;
     }).join("");
+    for (const f of plugin.targetFields) {
+      if (f.kind === "button" && typeof f.onClick === "function") {
+        const btn = document.getElementById(`plg-field-${ds}-${f.name}`);
+        btn?.addEventListener("click", () => {
+          void f.onClick?.(this.getCtx(ds));
+        });
+      }
+    }
+  }
+  writeTargetParam(ds, name, value) {
+    const el = document.getElementById(`plg-field-${ds}-${name}`);
+    if (!el) return;
+    if (el.type === "checkbox") el.checked = Boolean(value);
+    else el.value = String(value);
   }
   readTargetParams(ds) {
     const params = {};
     const plugin = this.plugins.get(ds);
     if (!plugin || !plugin.targetFields) return params;
     for (const f of plugin.targetFields) {
+      if (f.kind === "button") continue;
       const el = document.getElementById(`plg-field-${ds}-${f.name}`);
       if (!el) {
         if (f.defaultValue !== void 0) params[f.name] = f.defaultValue;
@@ -3648,6 +3979,34 @@ if (document.readyState === "loading") {
   cursor:pointer;font-size:12px;transition:background .12s;
 }
 .gfx-med-row:hover{background:var(--bg-hover)}
+.gfx-scope-pill{
+  display:inline-flex;align-items:center;padding:1px 8px;border-radius:10px;
+  font-size:11px;font-weight:600;background:rgba(88,166,255,.18);color:var(--accent-blue);
+  border:1px solid rgba(88,166,255,.4);vertical-align:middle;margin-left:4px;
+}
+.gfx-hist-bar{
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;
+  padding:8px 14px;border-radius:7px;max-width:1180px;font-size:12px;line-height:1.5;
+  border:1px solid rgba(210,153,34,.45);background:rgba(210,153,34,.09);color:var(--text-primary);
+}
+.gfx-hist-bar.recent{
+  border-color:rgba(88,166,255,.45);background:rgba(88,166,255,.09);
+}
+.gfx-hist-msg{flex:1;min-width:260px}
+.gfx-hist-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.gfx-hist-btn{
+  padding:3px 10px;border-radius:5px;font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap;
+  border:1px solid rgba(88,166,255,.5);background:rgba(88,166,255,.14);color:var(--accent-blue);
+}
+.gfx-hist-btn:hover{background:rgba(88,166,255,.26)}
+.gfx-hist-btn.warn{
+  border-color:rgba(210,153,34,.55);background:rgba(210,153,34,.15);color:var(--accent-orange);
+}
+.gfx-hist-btn.warn:hover{background:rgba(210,153,34,.28)}
+.gfx-reset-btn{
+  border-color:rgba(210,153,34,.55) !important;color:var(--accent-orange) !important;
+}
+.gfx-reset-btn:hover{background:rgba(210,153,34,.18) !important}
 .gfx-med-lbl{width:130px;flex-shrink:0;color:var(--text-primary);display:flex;align-items:center;gap:6px}
 .gfx-med-track{flex:1;height:14px;border-radius:4px;background:var(--bg-tertiary);position:relative;overflow:hidden}
 .gfx-med-p90{position:absolute;top:0;bottom:0;left:0;border-radius:4px;opacity:.28}
@@ -21583,6 +21942,46 @@ async function grabFromDevice() {
   showToast('未检测到 adb 桥接服务：请执行 start-tool.sh 或双击 start-tool.bat 启动桥接后重试。', 'error');
 }
 
+// 供插件执行受控设备命令（如 gfxinfo reset），不覆盖输入框文本；自动适配 WebUSB 与 adb-bridge
+async function runPluginCommand(command, bridgeQuery, usbArgs, actionLabel) {
+  const label = actionLabel || command;
+  if (hasUsbAdb() && window.WebUsbAdb.isConnected()) {
+    const serial = window.WebUsbAdb.getSerial();
+    try {
+      const r = await window.WebUsbAdb.runDump(usbArgs);
+      if (r.exitCode !== 0 && r.exitCode !== undefined) {
+        return { ok: false, serial: serial, error: '设备返回退出码 ' + r.exitCode + (r.stderr ? '：' + r.stderr.trim().slice(0, 160) : '') };
+      }
+      return { ok: true, serial: serial, stdout: r.stdout || '' };
+    } catch (e) {
+      return { ok: false, serial: serial, error: 'USB 执行 ' + label + ' 失败：' + (e && e.message ? e.message : e) };
+    }
+  }
+  try {
+    const devices = await fetchDevicesViaBridge();
+    const online = devices.filter(function (d) { return d.state === 'device'; });
+    if (!online.length) {
+      return { ok: false, error: '未检测到在线设备，请检查 USB 连接与手机授权' };
+    }
+    const serial = online[0].serial;
+    let url = adbBridgeBase() + '/dump?device=' + encodeURIComponent(serial) + '&command=' + encodeURIComponent(command);
+    if (bridgeQuery) url += '&' + bridgeQuery;
+    const resp = await fetch(url);
+    const text = await resp.text().catch(function () { return ''; });
+    if (!resp.ok) {
+      return { ok: false, serial: serial, error: '桥接执行失败（' + resp.status + '）：' + text.slice(0, 160) };
+    }
+    return { ok: true, serial: serial, stdout: text };
+  } catch (e) {
+    const isNetworkErr = e instanceof TypeError || /Failed to fetch|NetworkError|network/i.test(e && e.message ? e.message : '');
+    if (isNetworkErr) {
+      showBridgeBootstrap();
+      return { ok: false, error: '未检测到 adb 桥接服务：请先启动 start-tool.sh / start-tool.bat 或使用 WebUSB 直连' };
+    }
+    return { ok: false, error: '执行 ' + label + ' 异常：' + (e && e.message ? e.message : e) };
+  }
+}
+
 // 显示「启动桥接」引导条（桥接离线且用户未确认过时）
 function showBridgeBootstrap() {
   const boot = document.getElementById('bridge-bootstrap');
@@ -21750,7 +22149,9 @@ window.__dumpsysLegacy = {
   updateDataSourceUI: updateDataSourceUI,
   updateViewToggleUI: updateViewToggleUI,
   switchDataSource: switchDataSource,
-  parseInput: parseInput
+  parseInput: parseInput,
+  grabFromDevice: grabFromDevice,
+  runPluginCommand: runPluginCommand
 };
 
 </script>

@@ -5,7 +5,7 @@ import sampleA12 from './samples/a12-multiprocess.txt?raw';
 import sampleA14 from './samples/a14-framestats.txt?raw';
 import './style.css';
 import type { GfxInfoModel } from './types';
-import { GfxViewController } from './view';
+import { GfxViewController, runGfxInfoReset } from './view';
 
 const controller = new GfxViewController();
 
@@ -48,6 +48,16 @@ const gfxInfoPlugin: DumpsysPlugin<GfxInfoModel> = {
       label: '包含逐帧 framestats',
       title: '附加 framestats 参数可获取最近 120 帧的纳秒级分阶段耗时 CSV（强烈推荐，需要填包名）',
       defaultValue: true
+    },
+    {
+      kind: 'button',
+      name: 'resetStats',
+      label: '🧹 重置统计 (reset)',
+      title: '执行 adb shell dumpsys gfxinfo <包名> reset 清零历史累积计数（需填写目标包名），操作完目标场景后再点「从设备抓取」',
+      onClick: async (ctx) => {
+        const target = typeof ctx.getTargetParams().target === 'string' ? (ctx.getTargetParams().target as string).trim() : '';
+        await runGfxInfoReset(target, ctx);
+      }
     }
   ],
   perspective: {

@@ -68,6 +68,10 @@ export interface GfxFrameRaw {
   gpuPostSwapMs: number | null;
   /** 前置输入等待（OldestInputEvent -> HandleInputStart），仅含触摸事件的帧有效，不重复计入 totalMs */
   inputQueueDelayMs: number | null;
+  /** 该帧是否携带真实输入事件（InputEventId != 0 或 OldestInputEvent 有效；未知时为 null） */
+  hasInputEvent: boolean | null;
+  /** 相对首帧的 IntendedVsync 时间偏移（ms），用于检测静默定时刷新周期 */
+  intendedVsyncOffsetMs: number | null;
   /** 显示呈现延迟（DisplayPresentTime -> IntendedVsync），仅参考展示，不计入渲染总耗时 */
   displayPresentDelayMs: number | null;
   dequeueMs: number | null;
@@ -181,8 +185,27 @@ export interface GfxDiagnosticFinding {
   advice: string;
 }
 
+export interface GfxHistoryInfo {
+  /** 从 Stats since 到 Uptime 的累积时长（ms）；缺少 Uptime 或 Stats since 时为 null */
+  statsDurationMs: number | null;
+  /** 可读累积时长，如 "4 分 52 秒" */
+  statsDurationLabel: string | null;
+  /** 是否存在显著历史堆积（累积 >= 5 分钟 或 汇总总帧数 >= 2000 且大于近期环形缓冲） */
+  isAccumulated: boolean;
+  /** 近期逐帧卡顿率 - 历史汇总卡顿率（百分点） */
+  jankDivergencePct: number | null;
+  /** 背离类型：stale_worse=历史汇总明显更差（脏账拉高）| recent_worse=近期明显更差（被历史稀释） */
+  divergenceKind: 'stale_worse' | 'recent_worse' | null;
+  summaryJankPct: number | null;
+  recentJankPct: number | null;
+  warningText: string | null;
+}
+
 export interface GfxAnalysisResult {
   frameMode: 'framestats' | 'profile4' | 'summary';
+  /** 当前分析口径：auto=综合（汇总+逐帧）| recent=仅近期环形缓冲逐帧（屏蔽历史累积） */
+  scopeMode: GfxScopeMode;
+  historyInfo: GfxHistoryInfo;
   /** 屏幕刷新周期预算（1000/Hz，如 90Hz=11.12ms） */
   budgetMs: number;
   /** A12+ FrameDeadline 中位截止预算（若存在且高于单刷新周期，AOSP 以此判定 Janky frames） */
@@ -250,6 +273,7 @@ export interface GfxProcessRowSummary {
 }
 
 export type GfxHzMode = 'auto' | '60' | '90' | '120' | '144';
+export type GfxScopeMode = 'auto' | 'recent';
 export type GfxFrameFilter = 'all' | 'jank' | 'severe';
 export type GfxFrameSort = 'index' | 'total' | 'ui' | 'rt' | 'gpu';
 export type GfxHistMode = 'cpu' | 'gpu';

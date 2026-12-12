@@ -120,9 +120,9 @@ export const GFX_COUNTER_DOCS: Record<GfxCounterKey, GfxCounterDoc> = {
   highInputLatency: {
     zh: '高输入延迟 (High input latency)',
     color: '#58a6ff',
-    desc: '输入事件产生（OldestInputEvent）到开始处理该帧的延迟过高，导致跟手性差、点击发滞。',
-    causes: 'InputDispatcher 队列积压、应用主线程卡顿未及时消费输入事件，或 onTouchEvent 回调过重。',
-    advice: '结合本工具「🎮 Input」视图排查 InboundQueue/WaitQueue 是否堆积；排查触摸监听里的重计算或同步 IPC。'
+    desc: '输入事件等待过长或管线进入三缓冲（Triple-Buffering / Buffer Stuffing）状态。注意：Android 12–16 中 AOSP JankTracker 会在三缓冲流畅帧上也累加该值，常大于总卡顿帧数，不能直接等同于触摸卡顿。',
+    causes: '管线三缓冲堆积（连续动画/合成背压）、InputDispatcher 队列积压、或主线程 onTouchEvent 回调过重。',
+    advice: '优先结合 framestats 实测的 Input 耗时与 InputEventId（是否为 0）交叉核验；若确有触摸滞后，再切至「🎮 Input」排查队列堆积。'
   },
   slowUiThread: {
     zh: '主线程过慢 (Slow UI thread)',
@@ -139,11 +139,11 @@ export const GFX_COUNTER_DOCS: Record<GfxCounterKey, GfxCounterDoc> = {
     advice: '按展示尺寸对图片做 inSampleSize/decodeBounds 降采样；使用硬件位图（HARDWARE Bitmap）或异步预解码。'
   },
   slowIssueDrawCommands: {
-    zh: 'RenderThread 下发指令慢 (Slow issue draw commands)',
+    zh: 'RenderThread 下发/绘制慢 (Slow issue draw commands)',
     color: '#f0883e',
-    desc: 'RenderThread 遍历 RenderNode 并向 GPU 驱动提交绘制命令耗时过长。',
-    causes: '单帧 DrawCall 过多、严重过度绘制（Overdraw）、复杂 Shader/模糊（RenderEffect/Blur）/clipPath/saveLayer。',
-    advice: '打开开发者选项「调试 GPU 过度绘制」消除多余背景；减少离屏 saveLayer 与复杂阴影/实时模糊。'
+    desc: 'AOSP JankTracker 统计 IssueDrawCommandsStart → FrameCompleted 超阈值（注意：AOSP 口径同时包含指令下发、SwapBuffers 与 GPU 等待，需结合 framestats 细分确认）。',
+    causes: '单帧 DrawCall 过多、过度绘制、复杂 Shader/模糊/clipPath/saveLayer，或 GPU 渲染慢 / 静默低频冷帧放大耗时。',
+    advice: '先看 framestats 区分是纯 IssueDrawCommands 慢还是 Swap 后 GPU 等待慢；确认指令下发本身偏高再排查过度绘制与离屏 saveLayer。'
   },
   frameDeadlineMissed: {
     zh: '错过帧截止期 (Frame deadline missed)',
@@ -288,16 +288,23 @@ function parseProcessBlock(blockText: string, pid: number | null, processName: s
   const gpuHistMatch = blockText.match(/^GPU HISTOGRAM:\s*(.+)$/m);
   if (gpuHistMatch) proc.gpuHistogram = parseGfxHistogramLine(gpuHistMatch[1]);
 
-  // AOSP 在 Total frames rendered: 0 时会输出最大桶哨兵值 4950ms 作为各百分位，必须清零为 null 避免误报严重卡顿
+  // AOSP 在 Total frames rendered: 0 时会输出最大桶哨兵值 4950ms 作为各百分位；
+  // 此外 Android 14–16 在 GPU fence 异常/超时时也会在非零帧进程中产出孤立的 4950ms 桶（拉爆 GPU P99），需一并过滤
   if (proc.totalFrames === 0) {
     if ((proc.percentiles.p50 ?? 0) >= 4900) proc.percentiles.p50 = null;
     if ((proc.percentiles.p90 ?? 0) >= 4900) proc.percentiles.p90 = null;
     if ((proc.percentiles.p95 ?? 0) >= 4900) proc.percentiles.p95 = null;
     if ((proc.percentiles.p99 ?? 0) >= 4900) proc.percentiles.p99 = null;
+  }
+  const hasNormalGpuBase = proc.totalFrames === 0 || (proc.gpuPercentiles.p50 != null && proc.gpuPercentiles.p50 < 500);
+  if (hasNormalGpuBase) {
     if ((proc.gpuPercentiles.p50 ?? 0) >= 4900) proc.gpuPercentiles.p50 = null;
     if ((proc.gpuPercentiles.p90 ?? 0) >= 4900) proc.gpuPercentiles.p90 = null;
     if ((proc.gpuPercentiles.p95 ?? 0) >= 4900) proc.gpuPercentiles.p95 = null;
     if ((proc.gpuPercentiles.p99 ?? 0) >= 4900) proc.gpuPercentiles.p99 = null;
+    if (proc.gpuHistogram.length > 1) {
+      proc.gpuHistogram = proc.gpuHistogram.filter((b) => b.ms < 4900);
+    }
   }
 
   // 1) ---PROFILEDATA---（framestats，动态表头适配 A9–A16，并捕获所属 Window 名）
@@ -326,6 +333,7 @@ function parseProcessBlock(blockText: string, pid: number | null, processName: s
     });
     if (colIdx.IntendedVsync == null || colIdx.FrameCompleted == null) continue;
     if (!proc.framestatsCols.length) proc.framestatsCols = cols.slice();
+    let firstIntendedVsync: bigint | null = null;
 
     for (let li = 1; li < lines.length; li++) {
       const parts = lines[li].split(',');
@@ -343,6 +351,16 @@ function parseProcessBlock(blockText: string, pid: number | null, processName: s
       const intendedVsync = getTs('IntendedVsync');
       const vsync = getTs('Vsync');
       const oldestInput = getTs('OldestInputEvent');
+      const inputEventIdRaw =
+        colIdx.InputEventId != null && colIdx.InputEventId < parts.length
+          ? parseInt(parts[colIdx.InputEventId].trim(), 10)
+          : NaN;
+      const hasInputEvent: boolean | null =
+        colIdx.InputEventId != null
+          ? Number.isFinite(inputEventIdRaw) && inputEventIdRaw !== 0
+          : colIdx.OldestInputEvent != null
+            ? oldestInput != null
+            : null;
       const handleInputStart = getTs('HandleInputStart');
       const animStart = getTs('AnimationStart');
       const traversalsStart = getTs('PerformTraversalsStart');
@@ -361,18 +379,29 @@ function parseProcessBlock(blockText: string, pid: number | null, processName: s
       const queueMs = getDur('QueueBufferDuration');
 
       if (intendedVsync == null || frameCompleted == null) continue;
+      if (firstIntendedVsync == null) firstIntendedVsync = intendedVsync;
+      const intendedVsyncOffsetMs = nsDiffMs(intendedVsync, firstIntendedVsync);
       const totalMs = nsDiffMs(frameCompleted, intendedVsync);
       if (totalMs == null || totalMs <= 0 || totalMs > 60000) continue;
 
       // A12+ 含 SwapBuffersCompleted 时将「提交合成(CPU Swap)」与「GPU 执行等待(FrameCompleted - SwapBuffersCompleted)」拆开，避免将纯 GPU 渲染误判为 BufferQueue 背压
       const hasSwapDone = swapBuffersCompleted != null && swapBuffers != null && swapBuffersCompleted >= swapBuffers && swapBuffersCompleted <= frameCompleted;
       const swapEndTs = hasSwapDone ? swapBuffersCompleted : frameCompleted;
+      // Flags & 2 (RT_ANIMATION) 表示纯 RenderThread 动画帧，UI 线程未执行，AOSP 会将 IntendedVsync..DrawStart 填为同一时间戳；
+      // 此时 SyncQueued - IntendedVsync 属于 RT 调度偏移而非 UI Draw 录制耗时，避免虚高 Draw 阶段统计
+      const isPureRtAnim =
+        (flags & 2) !== 0 &&
+        drawStart != null &&
+        drawStart === intendedVsync &&
+        (handleInputStart == null || handleInputStart === intendedVsync);
       const stages = {
-        vsyncDelay: clamp0(nsDiffMs(handleInputStart ?? vsync, intendedVsync)),
-        input: clamp0(nsDiffMs(animStart, handleInputStart)),
-        animation: clamp0(nsDiffMs(traversalsStart, animStart)),
-        measureLayout: clamp0(nsDiffMs(drawStart, traversalsStart)),
-        draw: clamp0(nsDiffMs(syncQueued, drawStart)),
+        vsyncDelay: isPureRtAnim
+          ? clamp0(nsDiffMs(syncQueued, intendedVsync))
+          : clamp0(nsDiffMs(handleInputStart ?? vsync, intendedVsync)),
+        input: isPureRtAnim ? 0 : clamp0(nsDiffMs(animStart, handleInputStart)),
+        animation: isPureRtAnim ? 0 : clamp0(nsDiffMs(traversalsStart, animStart)),
+        measureLayout: isPureRtAnim ? 0 : clamp0(nsDiffMs(drawStart, traversalsStart)),
+        draw: isPureRtAnim ? 0 : clamp0(nsDiffMs(syncQueued, drawStart)),
         syncWait: clamp0(nsDiffMs(syncStart, syncQueued)),
         syncUpload: clamp0(nsDiffMs(issueStart, syncStart)),
         issueCmd: clamp0(nsDiffMs(swapBuffers, issueStart)),
@@ -380,11 +409,13 @@ function parseProcessBlock(blockText: string, pid: number | null, processName: s
         gpuWait: hasSwapDone ? clamp0(nsDiffMs(frameCompleted, swapBuffersCompleted)) : 0
       };
       const stageValid = {
-        vsyncDelay: (handleInputStart ?? vsync) != null && intendedVsync != null,
-        input: animStart != null && handleInputStart != null,
-        animation: traversalsStart != null && animStart != null,
-        measureLayout: drawStart != null && traversalsStart != null,
-        draw: syncQueued != null && drawStart != null,
+        vsyncDelay: isPureRtAnim
+          ? syncQueued != null && intendedVsync != null
+          : (handleInputStart ?? vsync) != null && intendedVsync != null,
+        input: !isPureRtAnim && animStart != null && handleInputStart != null,
+        animation: !isPureRtAnim && traversalsStart != null && animStart != null,
+        measureLayout: !isPureRtAnim && drawStart != null && traversalsStart != null,
+        draw: !isPureRtAnim && syncQueued != null && drawStart != null,
         syncWait: syncStart != null && syncQueued != null,
         syncUpload: issueStart != null && syncStart != null,
         issueCmd: swapBuffers != null && issueStart != null,
@@ -398,7 +429,7 @@ function parseProcessBlock(blockText: string, pid: number | null, processName: s
         const dp = nsDiffMs(displayPresentTime, intendedVsync);
         if (dp != null && dp > 0 && dp < 60000) displayPresentDelayMs = dp;
       }
-      const uiThreadMs = clamp0(nsDiffMs(syncQueued, intendedVsync));
+      const uiThreadMs = isPureRtAnim ? 0 : clamp0(nsDiffMs(syncQueued, intendedVsync));
       const renderThreadMs = clamp0(nsDiffMs(frameCompleted, syncStart));
 
       let gpuMs: number | null = null;
@@ -426,6 +457,8 @@ function parseProcessBlock(blockText: string, pid: number | null, processName: s
         gpuMs,
         gpuPostSwapMs,
         inputQueueDelayMs,
+        hasInputEvent,
+        intendedVsyncOffsetMs,
         displayPresentDelayMs,
         dequeueMs,
         queueMs,
@@ -475,6 +508,8 @@ function parseProcessBlock(blockText: string, pid: number | null, processName: s
             gpuMs: null,
             gpuPostSwapMs: null,
             inputQueueDelayMs: null,
+            hasInputEvent: null,
+            intendedVsyncOffsetMs: null,
             displayPresentDelayMs: null,
             dequeueMs: null,
             queueMs: null,

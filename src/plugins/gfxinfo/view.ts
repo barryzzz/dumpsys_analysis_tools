@@ -15,10 +15,48 @@ import type {
   GfxProcSort,
   GfxProcessData,
   GfxProcessRowSummary,
+  GfxScopeMode,
   GfxStageBreakdownItem,
   GfxStageKey,
   GfxViewMode
 } from './types';
+
+const VALID_PKG_RE = /^[A-Za-z0-9_.:-]+$/;
+
+export function isResettableProcessName(name: string | undefined | null): boolean {
+  if (!name) return false;
+  const s = name.trim();
+  return s.length > 0 && VALID_PKG_RE.test(s) && s !== '当前粘贴数据' && s !== '未知进程';
+}
+
+export async function runGfxInfoReset(pkgRaw: string, ctx: PluginHostContext): Promise<boolean> {
+  const pkg = (pkgRaw || '').trim();
+  if (!isResettableProcessName(pkg)) {
+    ctx.showToast('请先填写有效的「目标包名」（如 com.example.app），Android 的 gfxinfo reset 需指定具体包名', 'error');
+    return false;
+  }
+  // 同步包名到顶部参数栏，方便重置后一键重新抓取该包
+  ctx.setTargetParam('target', pkg);
+  ctx.showToast(`正在重置 ${pkg} 的 gfxinfo 历史统计 …`, 'success');
+  const res = await ctx.runDeviceCommand({
+    bridgeQuery: `target=${encodeURIComponent(pkg)}&reset=1`,
+    usbArgs: ['dumpsys', 'gfxinfo', pkg, 'reset'],
+    label: `gfxinfo ${pkg} reset`
+  });
+  if (!res.ok) {
+    ctx.showToast(res.error || `重置 ${pkg} 失败`, 'error');
+    return false;
+  }
+  if (/No process found/i.test(res.stdout || '')) {
+    ctx.showToast(`设备上未找到运行中的进程 ${pkg}，请确认应用已启动`, 'error');
+    return false;
+  }
+  ctx.showToast(
+    `✅ 已重置 ${pkg} 历史统计${res.serial ? `（设备 ${res.serial}）` : ''}！请在手机上操作目标场景后点击「📡 重新抓取」。`,
+    'success'
+  );
+  return true;
+}
 
 function fmtMs(v: number | null, digits = 2): string {
   if (v == null || !Number.isFinite(v)) return '—';
@@ -175,6 +213,7 @@ export class GfxViewController {
   procQuery = '';
   selectedProcIdx = 0;
   hzMode: GfxHzMode = 'auto';
+  scopeMode: GfxScopeMode = 'auto';
   frameFilter: GfxFrameFilter = 'all';
   frameSort: GfxFrameSort = 'index';
   histMode: GfxHistMode = 'cpu';
@@ -188,6 +227,7 @@ export class GfxViewController {
     this.procQuery = '';
     this.selectedProcIdx = 0;
     this.hzMode = 'auto';
+    this.scopeMode = 'auto';
     this.frameFilter = 'all';
     this.frameSort = 'index';
     this.histMode = 'cpu';
@@ -208,6 +248,14 @@ export class GfxViewController {
       })
       .join('');
 
+    const curProc = model.processes[this.selectedProcIdx] || model.processes[0];
+    const recentFrameCount = curProc ? (curProc.frames.length || curProc.profileRows.length) : 0;
+    const resetPkg = curProc && isResettableProcessName(curProc.processName)
+      ? curProc.processName
+      : typeof ctx.getTargetParams().target === 'string'
+        ? (ctx.getTargetParams().target as string).trim()
+        : '';
+
     toolbarEl.innerHTML =
       `<span class="it-title">📊 GfxInfo / 渲染性能</span>` +
       (multiProc
@@ -226,6 +274,12 @@ export class GfxViewController {
       `<option value="120"${this.hzMode === '120' ? ' selected' : ''}>120 Hz（8.33 ms）</option>` +
       `<option value="144"${this.hzMode === '144' ? ' selected' : ''}>144 Hz（6.94 ms）</option>` +
       `</select></span>` +
+      (this.viewMode === 'detail' && recentFrameCount > 0
+        ? `<span class="plg-lbl">口径：<select class="plg-sel" data-gfx-scope="1" title="汇总统计会随进程生命周期累积；切换「仅近 N 帧」可屏蔽历史堆积">` +
+          `<option value="auto"${this.scopeMode === 'auto' ? ' selected' : ''}>综合（汇总 + 逐帧）</option>` +
+          `<option value="recent"${this.scopeMode === 'recent' ? ' selected' : ''}>仅近 ${recentFrameCount} 帧（排除历史堆积）</option>` +
+          `</select></span>`
+        : '') +
       (this.viewMode === 'detail'
         ? `<span class="plg-lbl">帧筛选：<select class="plg-sel" data-gfx-filter="1">` +
           `<option value="all"${this.frameFilter === 'all' ? ' selected' : ''}>全部帧</option>` +
@@ -234,6 +288,10 @@ export class GfxViewController {
           `</select></span>`
         : '') +
       `<span class="spacer" style="flex:1"></span>` +
+      (this.viewMode === 'detail'
+        ? `<button class="btn small gfx-reset-btn" type="button" data-gfx-reset="1" title="${esc(resetPkg ? `执行 dumpsys gfxinfo ${resetPkg} reset 清零该包历史计数，避免历史堆积污染` : '先填写目标包名后执行 gfxinfo reset 清零历史计数')}">🧹 重置统计 (reset)</button>` +
+          `<button class="btn small" type="button" data-gfx-regrab="1" title="${esc(resetPkg ? `立即重新抓取 ${resetPkg} 的 dumpsys gfxinfo` : '立即从设备重新抓取 dumpsys gfxinfo')}">📡 重新抓取</button>`
+        : '') +
       `<button class="btn small" type="button" data-gfx-export="1" title="导出包含耗时拆解与根因诊断结论的 JSON 报告">⬇ 导出报告</button>` +
       `<button class="btn small" type="button" data-gfx-reinput="1">✎ 重新输入</button>`;
 
@@ -252,9 +310,22 @@ export class GfxViewController {
       this.hzMode = ((e.target as HTMLSelectElement).value || 'auto') as GfxHzMode;
       ctx.requestRerender();
     });
+    toolbarEl.querySelector('[data-gfx-scope]')?.addEventListener('change', (e) => {
+      this.scopeMode = ((e.target as HTMLSelectElement).value || 'auto') as GfxScopeMode;
+      ctx.requestRerender();
+    });
     toolbarEl.querySelector('[data-gfx-filter]')?.addEventListener('change', (e) => {
       this.frameFilter = ((e.target as HTMLSelectElement).value || 'all') as GfxFrameFilter;
       ctx.requestRerender();
+    });
+    toolbarEl.querySelector('[data-gfx-reset]')?.addEventListener('click', () => {
+      void runGfxInfoReset(resetPkg, ctx);
+    });
+    toolbarEl.querySelector('[data-gfx-regrab]')?.addEventListener('click', () => {
+      if (isResettableProcessName(resetPkg)) {
+        ctx.setTargetParam('target', resetPkg);
+      }
+      void ctx.grabFromDevice();
     });
     toolbarEl.querySelector('[data-gfx-export]')?.addEventListener('click', () => this.exportReport(ctx));
     toolbarEl.querySelector('[data-gfx-reinput]')?.addEventListener('click', () => ctx.toggleInputPanel());
@@ -263,7 +334,7 @@ export class GfxViewController {
   private renderOverview(el: HTMLElement, model: GfxInfoModel, ctx: PluginHostContext): void {
     const esc = ctx.escHtml;
     const escAttr = ctx.escAttr;
-    const rows = summarizeProcessesForComparison(model.processes, this.hzMode);
+    const rows = summarizeProcessesForComparison(model.processes, this.hzMode, model.uptimeMs);
     const totalFramesAll = rows.reduce((a, r) => a + r.totalFrames, 0);
     const totalJankAll = rows.reduce((a, r) => a + r.jankyFrames, 0);
     const badProcs = rows.filter((r) => r.verdictLevel !== 'ok');
@@ -479,13 +550,19 @@ export class GfxViewController {
     }
     if (this.selectedProcIdx < 0 || this.selectedProcIdx >= model.processes.length) this.selectedProcIdx = 0;
     const proc = model.processes[this.selectedProcIdx];
-    const analysis = analyzeGfxInfo(proc, this.hzMode);
+    const analysis = analyzeGfxInfo(proc, this.hzMode, { uptimeMs: model.uptimeMs, scopeMode: this.scopeMode });
     this.lastProc = proc;
     this.lastAnalysis = analysis;
 
     const esc = ctx.escHtml;
     const escAttr = ctx.escAttr;
     const b = analysis.budgetMs;
+    const hist = analysis.historyInfo;
+    const resetPkg = isResettableProcessName(proc.processName)
+      ? proc.processName
+      : typeof ctx.getTargetParams().target === 'string'
+        ? (ctx.getTargetParams().target as string).trim()
+        : '';
     let html = '';
 
     // 1) 健康总览横幅（多进程下钻时附带返回总览按钮）
@@ -495,8 +572,8 @@ export class GfxViewController {
     }
     html += `<span class="gfx-verdict-badge ${analysis.verdict.level}">${esc(analysis.verdict.label)}</span>`;
     html += '<div class="gfx-banner-meta">';
-    html += `<div class="gfx-banner-title">${esc(proc.processName)}${proc.pid != null ? ` <span class="kv-hash">pid ${proc.pid}</span>` : ''}${proc.pipeline ? ` <span class="kv-tag">${esc(proc.pipeline)}</span>` : ''}</div>`;
-    html += `<div class="gfx-banner-sub">${esc(analysis.verdict.desc)} · 刷新周期 <b>${b.toFixed(2)}ms</b>（${esc(analysis.hzLabel)}，${esc(analysis.hzSource)}）${analysis.deadlineBudgetMs != null && Math.abs(analysis.deadlineBudgetMs - b) > 0.5 ? ` · FrameDeadline 中位预算 <b>${analysis.deadlineBudgetMs.toFixed(2)}ms</b>` : ''}</div>`;
+    html += `<div class="gfx-banner-title">${esc(proc.processName)}${proc.pid != null ? ` <span class="kv-hash">pid ${proc.pid}</span>` : ''}${proc.pipeline ? ` <span class="kv-tag">${esc(proc.pipeline)}</span>` : ''}${analysis.scopeMode === 'recent' ? ` <span class="gfx-scope-pill">📌 仅近 ${analysis.frames.length} 帧口径</span>` : ''}</div>`;
+    html += `<div class="gfx-banner-sub">${esc(analysis.verdict.desc)} · 刷新周期 <b>${b.toFixed(2)}ms</b>（${esc(analysis.hzLabel)}，${esc(analysis.hzSource)}）${analysis.deadlineBudgetMs != null && Math.abs(analysis.deadlineBudgetMs - b) > 0.5 ? ` · FrameDeadline 中位预算 <b>${analysis.deadlineBudgetMs.toFixed(2)}ms</b>` : ''}${hist.statsDurationLabel ? ` · 统计已累积 <b>${esc(hist.statsDurationLabel)}</b>` : ''}</div>`;
     html += '</div><div class="gfx-cap-tags">';
     html += `<span class="gfx-cap${proc.totalFrames != null ? ' on' : ''}">汇总统计</span>`;
     html += `<span class="gfx-cap${proc.frames.length ? ' on' : ''}">framestats (${proc.frames.length})</span>`;
@@ -504,6 +581,29 @@ export class GfxViewController {
     html += `<span class="gfx-cap${proc.gpuPercentiles.p90 != null ? ' on' : ''}">GPU 百分位</span>`;
     html += `<span class="gfx-cap${proc.histogram.length ? ' on' : ''}">HISTOGRAM</span>`;
     html += '</div></div>';
+
+    // 1.5) 历史堆积 / 口径背离警示条（含一键切近 120 帧与一键 reset）
+    if (analysis.scopeMode === 'recent') {
+      html += '<div class="gfx-hist-bar recent">';
+      html += `<span class="gfx-hist-msg">📌 当前已切换为 <b>仅近期 ${analysis.frames.length} 帧</b> 口径，已屏蔽历史累积计数与历史百分位${hist.summaryJankPct != null ? `（原历史汇总卡顿率 ${hist.summaryJankPct.toFixed(1)}% / ${proc.totalFrames ?? '—'} 帧${hist.statsDurationLabel ? `，累积 ${esc(hist.statsDurationLabel)}` : ''}）` : ''}。</span>`;
+      html += '<div class="gfx-hist-actions">';
+      html += '<button type="button" class="gfx-hist-btn" data-gfx-switch-scope="auto">恢复综合口径</button>';
+      if (isResettableProcessName(resetPkg)) {
+        html += `<button type="button" class="gfx-hist-btn warn" data-gfx-inline-reset="1">🧹 重置统计 (reset)</button>`;
+      }
+      html += '</div></div>';
+    } else if (hist.isAccumulated || hist.divergenceKind != null) {
+      html += '<div class="gfx-hist-bar">';
+      html += `<span class="gfx-hist-msg">⚠️ <b>历史数据堆积提示：</b>${esc(hist.warningText || '')}</span>`;
+      html += '<div class="gfx-hist-actions">';
+      if (analysis.frames.length > 0) {
+        html += `<button type="button" class="gfx-hist-btn" data-gfx-switch-scope="recent">切换仅近 ${analysis.frames.length} 帧</button>`;
+      }
+      if (isResettableProcessName(resetPkg)) {
+        html += `<button type="button" class="gfx-hist-btn warn" data-gfx-inline-reset="1">🧹 重置统计 (reset)</button>`;
+      }
+      html += '</div></div>';
+    }
 
     // 2) 核心 KPI
     html += '<div class="gfx-kpi-grid">';
@@ -715,6 +815,17 @@ export class GfxViewController {
       node.addEventListener('click', () => {
         const k = node.getAttribute('data-counter-key') as GfxCounterKey | null;
         if (k) this.renderCounterDoc(k, proc.counters[k], analysis.effJankCount, ctx);
+      });
+    });
+    el.querySelectorAll<HTMLElement>('[data-gfx-switch-scope]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.scopeMode = (btn.getAttribute('data-gfx-switch-scope') || 'auto') as GfxScopeMode;
+        ctx.requestRerender();
+      });
+    });
+    el.querySelectorAll<HTMLElement>('[data-gfx-inline-reset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        void runGfxInfoReset(resetPkg, ctx);
       });
     });
     el.querySelectorAll<HTMLElement>('[data-stage-key]').forEach((node) => {

@@ -140,8 +140,10 @@ function buildDumpArgs(command, target, searchParams) {
     args = ['shell', 'dumpsys', 'activity'].concat(target.split(/\s+/).filter(Boolean));
   } else if (command === 'gfxinfo' && target) {
     const framestats = searchParams && searchParams.get('framestats') === '1';
+    const reset = searchParams && searchParams.get('reset') === '1';
     args = ['shell', 'dumpsys', 'gfxinfo'].concat(target.split(/\s+/).filter(Boolean));
-    if (framestats && args.indexOf('framestats') < 0) args.push('framestats');
+    if (reset && args.indexOf('reset') < 0) args.push('reset');
+    else if (framestats && args.indexOf('framestats') < 0) args.push('framestats');
   }
   return args;
 }

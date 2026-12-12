@@ -4,12 +4,44 @@ import type {
   GfxDiagnosticFinding,
   GfxEnrichedFrame,
   GfxFrameRaw,
+  GfxHistoryInfo,
   GfxHzMode,
   GfxProcessData,
   GfxProcessRowSummary,
+  GfxScopeMode,
   GfxStageBreakdownItem,
   GfxStageKey
 } from './types';
+
+export interface GfxAnalyzeOptions {
+  uptimeMs?: number | null;
+  scopeMode?: GfxScopeMode;
+}
+
+const EMPTY_COUNTERS: GfxProcessData['counters'] = {
+  missedVsync: null,
+  highInputLatency: null,
+  slowUiThread: null,
+  slowBitmapUploads: null,
+  slowIssueDrawCommands: null,
+  frameDeadlineMissed: null,
+  frameDeadlineMissedLegacy: null
+};
+
+function formatDurationZh(ms: number): string {
+  if (ms < 1000) return '< 1 秒';
+  const totalSec = Math.round(ms / 1000);
+  if (totalSec < 60) return `${totalSec} 秒`;
+  const totalMin = Math.floor(totalSec / 60);
+  const remSec = totalSec % 60;
+  if (totalMin < 60) return remSec > 0 ? `${totalMin} 分 ${remSec} 秒` : `${totalMin} 分钟`;
+  const totalHour = Math.floor(totalMin / 60);
+  const remMin = totalMin % 60;
+  if (totalHour < 24) return remMin > 0 ? `${totalHour} 小时 ${remMin} 分` : `${totalHour} 小时`;
+  const days = Math.floor(totalHour / 24);
+  const remHour = totalHour % 24;
+  return remHour > 0 ? `${days} 天 ${remHour} 小时` : `${days} 天`;
+}
 
 function percentile(sortedAsc: number[], p: number): number | null {
   if (!sortedAsc.length) return null;
@@ -79,7 +111,11 @@ export function classifyGfxFrameCause(
   return { domKey, domVal, domShare: share, cause };
 }
 
-export function analyzeGfxInfo(proc: GfxProcessData, hzMode: GfxHzMode = 'auto'): GfxAnalysisResult {
+export function analyzeGfxInfo(
+  proc: GfxProcessData,
+  hzMode: GfxHzMode = 'auto',
+  opts: GfxAnalyzeOptions = {}
+): GfxAnalysisResult {
   const frames = proc.frames.length > 0 ? proc.frames : proc.profileRows;
   const frameMode = proc.frames.length > 0 ? 'framestats' : proc.profileRows.length > 0 ? 'profile4' : 'summary';
 
@@ -265,17 +301,71 @@ export function analyzeGfxInfo(proc: GfxProcessData, hzMode: GfxHzMode = 'auto')
         }
       : null;
 
-  // 3) 健康度评级（兼容 0 帧静默进程与 A12+ FrameDeadline 口径；当汇总为 0 但环形缓冲仍有逐帧数据时保持统计口径自洽）
-  const useFrameFallback = (proc.totalFrames == null || proc.totalFrames === 0) && frameSummary.count > 0;
+  // 2.5) 统计跨度与历史堆积 / 口径背离分析（Stats since 累积值 vs 近期 120 帧环形缓冲）
+  let statsDurationMs: number | null = null;
+  if (opts.uptimeMs != null && proc.statsSinceNs != null && /^\d+$/.test(proc.statsSinceNs)) {
+    try {
+      const sinceMs = Number(BigInt(proc.statsSinceNs) / 1000000n);
+      const diff = opts.uptimeMs - sinceMs;
+      if (Number.isFinite(diff) && diff >= 0 && diff < 365 * 86400 * 1000) {
+        statsDurationMs = diff;
+      }
+    } catch {
+      statsDurationMs = null;
+    }
+  }
+  const statsDurationLabel = statsDurationMs != null ? formatDurationZh(statsDurationMs) : null;
+  const summaryTotal = proc.totalFrames;
+  const summaryJankPct = proc.jankyPct;
+  const recentJankPct = frameSummary.count > 0 ? frameSummary.jankPct : null;
+  const isAccumulated =
+    (statsDurationMs != null && statsDurationMs >= 5 * 60 * 1000 && (summaryTotal ?? 0) > 0) ||
+    (summaryTotal != null && summaryTotal >= 2000 && (frameSummary.count === 0 || summaryTotal > frameSummary.count * 2));
+  let jankDivergencePct: number | null = null;
+  let divergenceKind: GfxHistoryInfo['divergenceKind'] = null;
+  if (
+    summaryJankPct != null &&
+    recentJankPct != null &&
+    frameSummary.count >= 10 &&
+    (summaryTotal == null || summaryTotal > frameSummary.count)
+  ) {
+    jankDivergencePct = recentJankPct - summaryJankPct;
+    if (jankDivergencePct <= -10) divergenceKind = 'stale_worse';
+    else if (jankDivergencePct >= 10) divergenceKind = 'recent_worse';
+  }
+  let warningText: string | null = null;
+  if (divergenceKind === 'stale_worse') {
+    warningText = `历史汇总卡顿率（${summaryJankPct!.toFixed(1)}%）明显高于近期 ${frameSummary.count} 帧（${recentJankPct!.toFixed(1)}%），汇总指标受历史冷启动/旧操作脏账拉高；建议切「仅近 ${frameSummary.count} 帧」或先执行 reset 后重测。`;
+  } else if (divergenceKind === 'recent_worse') {
+    warningText = `近期 ${frameSummary.count} 帧卡顿率（${recentJankPct!.toFixed(1)}%）明显高于历史汇总（${summaryJankPct!.toFixed(1)}%），新发卡顿被大量历史流畅帧稀释；建议切「仅近 ${frameSummary.count} 帧」或先执行 reset 后重测。`;
+  } else if (isAccumulated) {
+    const spanPart = statsDurationLabel ? `已累积 ${statsDurationLabel}` : `已累积 ${summaryTotal} 帧`;
+    warningText = `当前汇总数据${spanPart}（自 Stats since 起未清零），可能混入冷启动、静默刷新或历史操作；测试单一场景前建议先点「🧹 重置统计 (reset)」。`;
+  }
+  const historyInfo: GfxHistoryInfo = {
+    statsDurationMs,
+    statsDurationLabel,
+    isAccumulated,
+    jankDivergencePct,
+    divergenceKind,
+    summaryJankPct,
+    recentJankPct,
+    warningText
+  };
+
+  // 3) 健康度评级（支持「综合口径」与「仅近期逐帧口径」切换；兼容 0 帧静默进程与 A12+ FrameDeadline 口径）
+  const scopeMode: GfxScopeMode = opts.scopeMode === 'recent' && frameSummary.count > 0 ? 'recent' : 'auto';
+  const useRecentOnly = scopeMode === 'recent';
+  const useFrameFallback = useRecentOnly || ((proc.totalFrames == null || proc.totalFrames === 0) && frameSummary.count > 0);
   const effTotal = useFrameFallback ? frameSummary.count : (proc.totalFrames != null ? proc.totalFrames : frameSummary.count);
   const effJankCount = useFrameFallback ? frameSummary.jankCount : (proc.jankyFrames != null ? proc.jankyFrames : frameSummary.jankCount);
   const effJankPct = useFrameFallback
     ? (frameSummary.jankPct ?? 0)
     : (proc.jankyPct != null ? proc.jankyPct : frameSummary.jankPct != null ? frameSummary.jankPct : 0);
-  const effP50 = proc.percentiles.p50 != null ? proc.percentiles.p50 : frameSummary.p50;
-  const effP90 = proc.percentiles.p90 != null ? proc.percentiles.p90 : frameSummary.p90;
-  const effP95 = proc.percentiles.p95 != null ? proc.percentiles.p95 : frameSummary.p95;
-  const effP99 = proc.percentiles.p99 != null ? proc.percentiles.p99 : frameSummary.p99;
+  const effP50 = useRecentOnly ? frameSummary.p50 : (proc.percentiles.p50 != null ? proc.percentiles.p50 : frameSummary.p50);
+  const effP90 = useRecentOnly ? frameSummary.p90 : (proc.percentiles.p90 != null ? proc.percentiles.p90 : frameSummary.p90);
+  const effP95 = useRecentOnly ? frameSummary.p95 : (proc.percentiles.p95 != null ? proc.percentiles.p95 : frameSummary.p95);
+  const effP99 = useRecentOnly ? frameSummary.p99 : (proc.percentiles.p99 != null ? proc.percentiles.p99 : frameSummary.p99);
 
   const isIdleZero = effTotal === 0 && enrichedFrames.length === 0;
   let verdict: GfxAnalysisResult['verdict'] = isIdleZero
@@ -290,10 +380,14 @@ export function analyzeGfxInfo(proc: GfxProcessData, hzMode: GfxHzMode = 'auto')
         desc: '帧耗时整体控制在预算以内，未发现显著持续掉帧。'
       };
 
-  const hasAuthoritativeLowJank = proc.jankyPct != null && proc.totalFrames != null && proc.totalFrames >= 20 && proc.jankyPct < 5;
+  const hasAuthoritativeLowJank = useRecentOnly
+    ? frameSummary.count >= 20 && effJankPct < 5
+    : proc.jankyPct != null && proc.totalFrames != null && proc.totalFrames >= 20 && proc.jankyPct < 5;
+  const isTinySample = effTotal != null && effTotal < 20 && (effJankCount ?? 0) <= 2;
   if (!isIdleZero) {
     if (
       !hasAuthoritativeLowJank &&
+      !isTinySample &&
       (effJankPct >= 15 || (effP90 != null && effP90 > effectiveBudgetMs * 1.5) || (effP95 != null && effP95 > effectiveBudgetMs * 2.5))
     ) {
       verdict = {
@@ -308,8 +402,10 @@ export function analyzeGfxInfo(proc: GfxProcessData, hzMode: GfxHzMode = 'auto')
     ) {
       verdict = {
         level: 'warn',
-        label: '🟠 存在明显卡顿',
-        desc: `部分交互场景超出 ${effectiveBudgetMs.toFixed(2)}ms 预算，建议结合下方主瓶颈结论优先排查。`
+        label: isTinySample ? '🟡 偶发卡顿（样本较少）' : '🟠 存在明显卡顿',
+        desc: isTinySample
+          ? `当前仅统计到 ${effTotal} 帧（其中 ${effJankCount} 帧超预算），样本量较少，建议交互操作后复测。`
+          : `部分交互场景超出 ${effectiveBudgetMs.toFixed(2)}ms 预算，建议结合下方主瓶颈结论优先排查。`
       };
     } else if (effP99 != null && effP99 > effectiveBudgetMs * 2) {
       verdict = {
@@ -320,18 +416,53 @@ export function analyzeGfxInfo(proc: GfxProcessData, hzMode: GfxHzMode = 'auto')
     }
   }
 
-  // 4) D1–D10 根因诊断引擎
+  // 4) D1–D10 根因诊断引擎（经 AOSP JankTracker 口径核对与真机校准；recent 模式下屏蔽历史汇总计数器）
   const findings: GfxDiagnosticFinding[] = [];
-  const c = proc.counters;
+  const c = useRecentOnly ? EMPTY_COUNTERS : proc.counters;
   const jDenom = Math.max(1, effJankCount || 1);
+
+  const inputTaggedFrames = enrichedFrames.filter((f) => f.hasInputEvent != null);
+  const touchFrameCount = inputTaggedFrames.filter((f) => f.hasInputEvent === true).length;
+
+  // 检测「无触摸静默定时刷新」（如每 1~15s 刷新 1 帧）：静默期 CPU/GPU 处于低频 DVFS 省电态，冷帧耗时会被显著放大
+  let idlePeriodicGapMs: number | null = null;
+  if (frameMode === 'framestats' && jankFramesList.length >= 5 && inputTaggedFrames.length >= 5 && touchFrameCount === 0) {
+    const gaps: number[] = [];
+    for (let i = 1; i < jankFramesList.length; i++) {
+      const prev = jankFramesList[i - 1].intendedVsyncOffsetMs;
+      const cur = jankFramesList[i].intendedVsyncOffsetMs;
+      if (prev != null && cur != null) {
+        const g = cur - prev;
+        if (g > 0 && g < 60000) gaps.push(g);
+      }
+    }
+    if (gaps.length >= 4) {
+      const sortedGaps = gaps.slice().sort((a, b) => a - b);
+      const medGap = median(sortedGaps);
+      const longGapRatio = gaps.filter((g) => g >= 500).length / gaps.length;
+      if (medGap >= 800 && medGap <= 15000 && longGapRatio >= 0.6) {
+        idlePeriodicGapMs = medGap;
+      }
+    }
+  }
+  const isIdlePeriodic = idlePeriodicGapMs != null;
+  // 只有整体达到严重卡顿且卡顿样本充足、且非纯静默低频定时刷新时，才允许给出 critical（避免单帧尖刺或静默冷帧刷屏报红）
+  const allowCritical = verdict.level === 'bad' && (effJankCount == null || effJankCount >= 5) && !isIdlePeriodic;
+  const capSev = (wantCritical: boolean): 'critical' | 'warn' => (wantCritical && allowCritical ? 'critical' : 'warn');
+  const idleDvfsNote = isIdlePeriodic
+    ? `；注：当前为无触摸静默定时刷新（每 ~${(idlePeriodicGapMs! / 1000).toFixed(1)}s 一帧），CPU/GPU 低频冷态会放大耗时，建议在正常交互热态下复核`
+    : '';
 
   const vsSt = stageByKey.vsyncDelay;
   const missedVsyncRatio = c.missedVsync != null ? (c.missedVsync / jDenom) * 100 : 0;
   if (
-    (c.missedVsync != null && c.missedVsync > 0 && (missedVsyncRatio >= 20 || c.missedVsync >= 10)) ||
+    (c.missedVsync != null && c.missedVsync >= 2 && (missedVsyncRatio >= 20 || c.missedVsync >= 10)) ||
     (frameMode === 'framestats' && (vsSt.maxJank > budgetMs * 0.35 || vsSt.shareJank >= 18))
   ) {
-    const sev = missedVsyncRatio >= 45 || vsSt.maxJank > budgetMs ? 'critical' : 'warn';
+    const sev = capSev(
+      ((c.missedVsync || 0) >= 5 && missedVsyncRatio >= 45) ||
+        (vsSt.avgJank > budgetMs * 0.45 && vsSt.maxJank > budgetMs)
+    );
     const ev: string[] = [];
     if (c.missedVsync != null) ev.push(`Missed Vsync = ${c.missedVsync} 帧（占卡顿帧 ${missedVsyncRatio.toFixed(0)}%）`);
     if (frameMode === 'framestats' && vsSt.maxJank > 0) {
@@ -351,51 +482,122 @@ export function analyzeGfxInfo(proc: GfxProcessData, hzMode: GfxHzMode = 'auto')
   }
 
   const inSt = stageByKey.input;
-  if (
-    (c.highInputLatency != null && c.highInputLatency > 0) ||
-    (frameMode === 'framestats' && (frameSummary.highInputDelayFrames > 0 || inSt.maxJank > budgetMs * 0.35))
-  ) {
-    const sev = (c.highInputLatency || 0) >= 5 || frameSummary.maxInputQueueDelayMs > budgetMs * 2 ? 'critical' : 'warn';
+  const hasRealFramestatsInput =
+    frameMode === 'framestats' &&
+    (frameSummary.highInputDelayFrames > 0 || inSt.maxJank > Math.max(2, budgetMs * 0.35));
+  const aospInputExceedsJank =
+    c.highInputLatency != null && c.highInputLatency > 0 && effJankCount != null && c.highInputLatency > effJankCount;
+  const framestatsConfirmsNoTouch =
+    frameMode === 'framestats' &&
+    !hasRealFramestatsInput &&
+    inputTaggedFrames.length >= 10 &&
+    touchFrameCount === 0 &&
+    inSt.maxJank < 2;
+  const isAospInputAnomaly =
+    c.highInputLatency != null &&
+    c.highInputLatency > 0 &&
+    (aospInputExceedsJank || framestatsConfirmsNoTouch);
+
+  if (hasRealFramestatsInput || (c.highInputLatency != null && c.highInputLatency > 0 && !isAospInputAnomaly)) {
+    const sev = capSev(
+      frameSummary.maxInputQueueDelayMs > budgetMs * 2 ||
+        (inSt.avgJank > budgetMs * 0.35 && inSt.maxJank > budgetMs * 0.8) ||
+        (!isAospInputAnomaly && (c.highInputLatency || 0) >= 5)
+    );
     const ev: string[] = [];
-    if (c.highInputLatency != null && c.highInputLatency > 0) ev.push(`High input latency = ${c.highInputLatency} 帧`);
+    if (c.highInputLatency != null && c.highInputLatency > 0 && !aospInputExceedsJank) {
+      ev.push(`High input latency = ${c.highInputLatency} 帧`);
+    }
     if (frameSummary.maxInputQueueDelayMs > budgetMs) {
       ev.push(
         `OldestInputEvent → HandleInputStart 峰值延迟 ${frameSummary.maxInputQueueDelayMs.toFixed(1)}ms（${frameSummary.highInputDelayFrames} 帧超预算）`
       );
     }
-    if (inSt.maxJank > budgetMs * 0.3) ev.push(`Input 处理阶段峰值 ${inSt.maxJank.toFixed(2)}ms`);
+    if (inSt.maxJank > budgetMs * 0.3) {
+      ev.push(`Input 处理阶段中位 ${inSt.p50Jank.toFixed(2)}ms / 峰值 ${inSt.maxJank.toFixed(2)}ms`);
+    }
     findings.push({
       id: 'D2',
       severity: sev,
       score: sev === 'critical' ? 90 : 70,
       stageKey: 'input',
       title: 'D2 · 输入延迟过高（触摸事件积压或响应慢）',
-      metric: c.highInputLatency ? `${c.highInputLatency} 次高延迟` : `入队峰值 ${frameSummary.maxInputQueueDelayMs.toFixed(1)}ms`,
+      metric:
+        !aospInputExceedsJank && c.highInputLatency
+          ? `${c.highInputLatency} 次高延迟`
+          : frameSummary.maxInputQueueDelayMs > budgetMs
+            ? `入队峰值 ${frameSummary.maxInputQueueDelayMs.toFixed(1)}ms`
+            : `处理峰值 ${inSt.maxJank.toFixed(1)}ms`,
       evidence: ev.join('；'),
       causes: '触摸事件在 InputDispatcher 队列积压未及时消费，或 View.dispatchTouchEvent / onTouchEvent 回调内存在重计算/同步调用。',
       advice: '切至本工具「🎮 Input」数据源核查 InboundQueue / WaitQueue 是否堆积；精简触摸事件回调，避免在 ACTION_MOVE 中做重逻辑。'
     });
   }
+  if (isAospInputAnomaly && c.highInputLatency != null) {
+    const evParts: string[] = [`AOSP 上报 High input latency = ${c.highInputLatency} 帧`];
+    if (aospInputExceedsJank && effJankCount != null) {
+      evParts.push(`已超过总卡顿帧数（${effJankCount} 帧）`);
+    }
+    if (frameMode === 'framestats') {
+      evParts.push(`逐帧实测 Input 中位 ${inSt.p50Jank.toFixed(2)}ms / 峰值 ${inSt.maxJank.toFixed(2)}ms`);
+      if (inputTaggedFrames.length > 0 && touchFrameCount === 0) {
+        evParts.push(`近期 ${inputTaggedFrames.length} 帧均无触摸事件（InputEventId=0）`);
+      }
+    }
+    findings.push({
+      id: 'D2-NOTE',
+      severity: 'info',
+      score: 15,
+      stageKey: 'input',
+      title: 'D2 · AOSP 输入延迟计数口径说明（含三缓冲计数）',
+      metric: `AOSP 计数 ${c.highInputLatency}（已核验）`,
+      evidence: `${evParts.join('，')}。`,
+      causes: 'Android 12–16 中 AOSP JankTracker 的 Number High input latency（kHighInputLatency）主要统计三缓冲（Triple-Buffering）管线状态，在流畅动画或无触摸帧上也会累加，不等同于真实触摸卡顿。',
+      advice: '已自动避免仅凭该计数报红；判断真实跟手性请以 framestats 的 Input 处理耗时与「🎮 Input」队列状态为准。'
+    });
+  }
 
   const anSt = stageByKey.animation;
+  const isLikelyCompose =
+    proc.views.attachedViews != null && proc.views.attachedViews > 0 && proc.views.attachedViews <= 30;
   if (frameMode === 'framestats' && (anSt.maxJank > budgetMs * 0.35 || anSt.shareJank >= 18)) {
-    const sev = anSt.maxJank > budgetMs * 0.8 || anSt.shareJank >= 30 ? 'critical' : 'warn';
+    const sev = capSev(anSt.shareJank >= 30 || (anSt.avgJank > budgetMs * 0.45 && anSt.maxJank > budgetMs * 0.8));
+    const anEv = [
+      `卡顿帧中 Animation 阶段占比 ${anSt.shareJank.toFixed(1)}%，均值 ${anSt.avgJank.toFixed(2)}ms，峰值 ${anSt.maxJank.toFixed(2)}ms`
+    ];
+    if (
+      c.slowUiThread != null &&
+      c.slowUiThread > 0 &&
+      anSt.avgJank >= stageByKey.measureLayout.avgJank &&
+      anSt.avgJank >= stageByKey.draw.avgJank
+    ) {
+      anEv.push(`AOSP Slow UI thread = ${c.slowUiThread} 帧（主要由本阶段驱动）`);
+    }
+    if (isLikelyCompose) {
+      anEv.push(`附加 View 仅 ${proc.views.attachedViews} 个（典型 Jetpack Compose / 单容器架构，Recomposer 重组运行于 Animation 阶段）`);
+    }
     findings.push({
       id: 'D3',
       severity: sev,
       score: sev === 'critical' ? 88 : 68,
       stageKey: 'animation',
-      title: 'D3 · 动画回调耗时偏高（Choreographer Animation）',
+      title: isLikelyCompose
+        ? 'D3 · 动画回调 / Compose 重组耗时偏高（Choreographer Animation）'
+        : 'D3 · 动画回调耗时偏高（Choreographer Animation）',
       metric: `卡顿帧均值 ${anSt.avgJank.toFixed(1)}ms / 峰值 ${anSt.maxJank.toFixed(1)}ms`,
-      evidence: `卡顿帧中 Animation 阶段占比 ${anSt.shareJank.toFixed(1)}%，均值 ${anSt.avgJank.toFixed(2)}ms，峰值 ${anSt.maxJank.toFixed(2)}ms。`,
-      causes: '属性动画 onAnimationUpdate 回调中反复触发 requestLayout() / 修改布局参数，或复杂 Lottie / 自定义动画逐帧计算过重。',
-      advice: '将动画属性改为走 RenderNode 合成的 translation/scale/alpha（ViewPropertyAnimator），避免每帧触发布局重算。'
+      evidence: `${anEv.join('；')}${idleDvfsNote}。`,
+      causes: isLikelyCompose
+        ? 'Jetpack Compose 的 Recomposer 挂载在 Choreographer.CALLBACK_ANIMATION 阶段：高频/定时 State 变更引发大范围重组（Recomposition），或不稳定参数/动画回调每帧重复计算。'
+        : '属性动画 onAnimationUpdate 回调中反复触发 requestLayout() / 修改布局参数、复杂 Lottie/自定义动画逐帧计算过重，或 Jetpack Compose Recomposer 重组耗时高。',
+      advice: isLikelyCompose
+        ? '使用 Layout Inspector 检查 Recomposition 计数，缩小高频 State 的读取作用域（下沉到叶子节点或使用 lambda Modifier / derivedStateOf），并对非交互态的定时状态刷新做节流。'
+        : '将动画属性改为走 RenderNode 合成的 translation/scale/alpha（ViewPropertyAnimator），避免每帧触发布局重算；若为 Compose 页面，排查高频 State 重组范围。'
     });
   }
 
   const mlSt = stageByKey.measureLayout;
   if (frameMode === 'framestats' && (mlSt.maxJank > budgetMs * 0.4 || mlSt.shareJank >= 22)) {
-    const sev = mlSt.maxJank > budgetMs * 0.9 || mlSt.shareJank >= 35 ? 'critical' : 'warn';
+    const sev = capSev(mlSt.shareJank >= 35 || (mlSt.avgJank > budgetMs * 0.45 && mlSt.maxJank > budgetMs * 0.9));
     const ev = [`卡顿帧 Measure/Layout 占比 ${mlSt.shareJank.toFixed(1)}%，均值 ${mlSt.avgJank.toFixed(2)}ms，峰值 ${mlSt.maxJank.toFixed(2)}ms`];
     if (proc.views.attachedViews != null) ev.push(`当前附加 View 数 ${proc.views.attachedViews}`);
     findings.push({
@@ -413,12 +615,14 @@ export function analyzeGfxInfo(proc: GfxProcessData, hzMode: GfxHzMode = 'auto')
 
   const drSt = stageByKey.draw;
   const slowUiRatio = c.slowUiThread != null ? (c.slowUiThread / jDenom) * 100 : 0;
-  const hasDetailedUiCause = findings.some((f) => f.id === 'D3' || f.id === 'D4');
-  if (
-    (frameMode !== 'summary' && (drSt.maxJank > budgetMs * 0.4 || drSt.shareJank >= 22)) ||
-    (c.slowUiThread != null && c.slowUiThread > 0 && (!hasDetailedUiCause || slowUiRatio >= 40))
-  ) {
-    const sev = drSt.maxJank > budgetMs * 0.9 || slowUiRatio >= 50 ? 'critical' : 'warn';
+  const hasDetailedUiCause = frameMode === 'framestats' && findings.some((f) => f.id === 'D3' || f.id === 'D4');
+  const drawStageHeavy = frameMode !== 'summary' && (drSt.maxJank > budgetMs * 0.4 || drSt.shareJank >= 22);
+  if (drawStageHeavy || (c.slowUiThread != null && c.slowUiThread > 0 && !hasDetailedUiCause)) {
+    const isRecordDraw = frameMode === 'framestats' && drawStageHeavy;
+    const sev = capSev(
+      (drawStageHeavy && (drSt.shareJank >= 35 || (drSt.avgJank > budgetMs * 0.45 && drSt.maxJank > budgetMs * 0.9))) ||
+        (!hasDetailedUiCause && (c.slowUiThread || 0) >= 5 && slowUiRatio >= 50)
+    );
     const ev: string[] = [];
     if (c.slowUiThread != null) ev.push(`Slow UI thread = ${c.slowUiThread} 帧（占卡顿帧 ${slowUiRatio.toFixed(0)}%）`);
     if (frameMode !== 'summary' && drSt.maxJank > 0) {
@@ -431,14 +635,15 @@ export function analyzeGfxInfo(proc: GfxProcessData, hzMode: GfxHzMode = 'auto')
       severity: sev,
       score: sev === 'critical' ? 94 : 76,
       stageKey: 'draw',
-      title: frameMode === 'framestats' ? 'D5 · UI 线程绘制录制过重（Record Draw）' : 'D5 · 主线程 UI 渲染瓶颈（Slow UI Thread）',
-      metric: frameMode !== 'summary' && drSt.maxJank > 0 ? `峰值 ${drSt.maxJank.toFixed(1)}ms` : `${c.slowUiThread} 次 Slow UI`,
+      title: isRecordDraw ? 'D5 · UI 线程绘制录制过重（Record Draw）' : 'D5 · 主线程 UI 渲染瓶颈（Slow UI Thread）',
+      metric: isRecordDraw || (frameMode === 'profile4' && drSt.maxJank > 0) ? `峰值 ${drSt.maxJank.toFixed(1)}ms` : `${c.slowUiThread} 次 Slow UI`,
       evidence: ev.join('；'),
-      causes:
-        frameMode === 'framestats'
-          ? '自定义 View.onDraw() 耗时过长、在 onDraw 内频繁创建 Paint/Rect/Path 引发 GC、复杂文字排版/阴影或大面积无效 invalidate()。'
-          : 'UI 线程测量/布局/绘制总耗时过长（未含 framestats 细分，建议加 framestats 参数进一步区分 Measure/Layout 与 onDraw）。',
-      advice: '避免在 onDraw() 中分配对象；缩小 invalidate 脏区；使用 Layout Inspector / View Top 检查冗余不可见控件。'
+      causes: isRecordDraw
+        ? '自定义 View.onDraw() 耗时过长、在 onDraw 内频繁创建 Paint/Rect/Path 引发 GC、复杂文字排版/阴影或大面积无效 invalidate()。'
+        : 'UI 线程（输入/动画/布局/绘制合计）总耗时过长；若当前处于仅汇总模式或历史卡顿已滑出 120 帧环形缓冲，建议复现后抓取 framestats 细分各子阶段。',
+      advice: isRecordDraw
+        ? '避免在 onDraw() 中分配对象；缩小 invalidate 脏区；使用 Layout Inspector / View Top 检查冗余不可见控件。'
+        : '用 Perfetto 或抓取复现瞬间的 framestats 区分主线程究竟卡在 Animation/Recomposition、Measure/Layout 还是 onDraw。'
     });
   }
 
@@ -448,7 +653,7 @@ export function analyzeGfxInfo(proc: GfxProcessData, hzMode: GfxHzMode = 'auto')
     (c.slowBitmapUploads != null && c.slowBitmapUploads > 0) ||
     (frameMode !== 'summary' && (upSt.maxJank > Math.max(4, budgetMs * 0.3) || upSt.shareJank >= 16))
   ) {
-    const sev = (c.slowBitmapUploads || 0) >= 5 || upSt.maxJank > budgetMs * 0.7 ? 'critical' : 'warn';
+    const sev = capSev((c.slowBitmapUploads || 0) >= 5 || (upSt.avgJank > budgetMs * 0.35 && upSt.maxJank > budgetMs * 0.7));
     const ev: string[] = [];
     if (c.slowBitmapUploads != null && c.slowBitmapUploads > 0) {
       ev.push(`Slow bitmap uploads = ${c.slowBitmapUploads} 帧（占卡顿帧 ${slowBmpRatio.toFixed(0)}%）`);
@@ -469,43 +674,70 @@ export function analyzeGfxInfo(proc: GfxProcessData, hzMode: GfxHzMode = 'auto')
     });
   }
 
+  // AOSP 的 Number Slow issue draw commands（kSlowDraw）实际统计 IssueDrawCommandsStart → FrameCompleted（包含 Swap + GPU 等待）；
+  // 在 framestats 模式下必须以纯 IssueDrawCommands（SwapBuffers - IssueDrawCommandsStart）实测值为准，避免把 GPU 等待误归因到指令下发。
   const isSt = stageByKey.issueCmd;
+  const swSt = stageByKey.swapBuffers;
+  const swWait = stageByKey.syncWait;
+  const gpuWaitSt = stageByKey.gpuWait;
   const slowIssRatio = c.slowIssueDrawCommands != null ? (c.slowIssueDrawCommands / jDenom) * 100 : 0;
+  const issueStageSustained =
+    frameMode !== 'summary' &&
+    (isSt.avgJank >= budgetMs * 0.28 || isSt.p50Jank >= budgetMs * 0.25 || isSt.shareJank >= 20);
+  const issueStageSpike = frameMode !== 'summary' && isSt.maxJank > Math.max(budgetMs * 0.65, effectiveBudgetMs * 0.55);
+  const gpuOrSwapExplainsSlowDraw =
+    frameMode === 'framestats' &&
+    ((gpuWaitSt.validCount > 0 && (gpuWaitSt.shareJank >= 25 || gpuWaitSt.maxJank > effectiveBudgetMs * 0.5)) ||
+      swSt.shareJank >= 20 ||
+      frameSummary.highDequeueFrames > 0);
+  const aospSlowIssueTrigger =
+    c.slowIssueDrawCommands != null &&
+    (c.slowIssueDrawCommands >= 5 || (c.slowIssueDrawCommands >= 2 && slowIssRatio >= 25));
+
   if (
-    (c.slowIssueDrawCommands != null && c.slowIssueDrawCommands > 0 && (slowIssRatio >= 15 || c.slowIssueDrawCommands >= 5)) ||
-    (frameMode !== 'summary' && (isSt.maxJank > budgetMs * 0.4 || isSt.shareJank >= 22))
+    issueStageSustained ||
+    issueStageSpike ||
+    (aospSlowIssueTrigger && (frameMode !== 'framestats' || !gpuOrSwapExplainsSlowDraw))
   ) {
-    const sev = isSt.maxJank > budgetMs * 0.85 || slowIssRatio >= 40 ? 'critical' : 'warn';
+    const sev = capSev(
+      (issueStageSustained && (isSt.maxJank > budgetMs * 0.85 || isSt.shareJank >= 25)) ||
+        (frameMode === 'summary' && (c.slowIssueDrawCommands || 0) >= 5 && slowIssRatio >= 40)
+    );
     const ev: string[] = [];
     if (c.slowIssueDrawCommands != null && c.slowIssueDrawCommands > 0) {
-      ev.push(`Slow issue draw commands = ${c.slowIssueDrawCommands} 帧（占卡顿帧 ${slowIssRatio.toFixed(0)}%）`);
+      ev.push(`AOSP Slow issue draw commands = ${c.slowIssueDrawCommands} 帧（占卡顿帧 ${slowIssRatio.toFixed(0)}%）`);
     }
     if (frameMode !== 'summary' && isSt.maxJank > 0) {
-      ev.push(`IssueDrawCommands 卡顿帧均值 ${isSt.avgJank.toFixed(2)}ms / 峰值 ${isSt.maxJank.toFixed(2)}ms（占比 ${isSt.shareJank.toFixed(0)}%）`);
+      ev.push(`纯 IssueDrawCommands 卡顿帧中位 ${isSt.p50Jank.toFixed(2)}ms / 均值 ${isSt.avgJank.toFixed(2)}ms / 峰值 ${isSt.maxJank.toFixed(2)}ms（占比 ${isSt.shareJank.toFixed(0)}%）`);
     }
     findings.push({
       id: 'D7',
       severity: sev,
       score: sev === 'critical' ? 91 : 73,
       stageKey: 'issueCmd',
-      title: 'D7 · RenderThread 指令下发瓶颈（IssueDrawCommands）',
-      metric: isSt.maxJank > 0 ? `峰值 ${isSt.maxJank.toFixed(1)}ms` : `${c.slowIssueDrawCommands} 次下发慢`,
-      evidence: ev.join('；'),
-      causes: '单帧绘制指令（DrawCall）过多、过度绘制严重、复杂 Shader/实时模糊（Blur/RenderEffect）/圆角裁剪（clipPath）/saveLayer 导致渲染管线频繁切换。',
-      advice: '开启「调试 GPU 过度绘制」精简重叠背景；合并同类绘制，避免在大列表项中使用实时模糊与非矩形 clipPath。'
+      title:
+        frameMode === 'summary'
+          ? 'D7 · RenderThread 下发与绘制阶段偏慢（含指令下发/GPU）'
+          : 'D7 · RenderThread 指令下发瓶颈（IssueDrawCommands）',
+      metric: isSt.maxJank > 0 ? `均值 ${isSt.avgJank.toFixed(1)}ms / 峰值 ${isSt.maxJank.toFixed(1)}ms` : `${c.slowIssueDrawCommands} 次下发慢`,
+      evidence: `${ev.join('；')}${idleDvfsNote}`,
+      causes:
+        frameMode === 'summary'
+          ? 'AOSP 汇总口径的 Slow issue draw commands 涵盖 IssueDrawCommandsStart → FrameCompleted（指令下发 + Swap + GPU 等待）；需抓取 framestats 区分是 DrawCall/Shader 指令提交慢还是 GPU 渲染慢。'
+          : '单帧绘制指令（DrawCall）过多、过度绘制、复杂 Shader/实时模糊（Blur/RenderEffect）/圆角裁剪（clipPath）/saveLayer 导致管线切换；若仅在静默定时唤醒出现，也可能是 CPU/GPU 处于低频省电态（DVFS）放大了提交耗时。',
+      advice: '开启「调试 GPU 过度绘制」精简重叠背景与离屏 saveLayer/Scratch Texture；若处于静默冷帧场景，建议在正常滑动交互热态下抓取 framestats 复核真实开销。'
     });
   }
 
-  const swSt = stageByKey.swapBuffers;
-  const swWait = stageByKey.syncWait;
   if (
     frameMode !== 'summary' &&
     (swSt.maxJank > budgetMs * 0.4 || swSt.shareJank >= 20 || frameSummary.highDequeueFrames > 0 || swWait.maxJank > budgetMs * 0.35)
   ) {
-    const sev =
-      frameSummary.maxDequeueMs > budgetMs * 0.8 || swSt.maxJank > budgetMs * 0.9 || swWait.maxJank > budgetMs * 0.8
-        ? 'critical'
-        : 'warn';
+    const sev = capSev(
+      (frameSummary.highDequeueFrames >= 3 && frameSummary.maxDequeueMs > budgetMs * 0.8) ||
+        (swSt.avgJank > budgetMs * 0.45 && swSt.maxJank > budgetMs * 0.9) ||
+        (swWait.avgJank > budgetMs * 0.45 && swWait.maxJank > budgetMs * 0.8)
+    );
     const ev: string[] = [];
     if (swSt.maxJank > 0) {
       ev.push(`SwapBuffers 卡顿帧均值 ${swSt.avgJank.toFixed(2)}ms / 峰值 ${swSt.maxJank.toFixed(2)}ms（占比 ${swSt.shareJank.toFixed(0)}%）`);
@@ -527,21 +759,19 @@ export function analyzeGfxInfo(proc: GfxProcessData, hzMode: GfxHzMode = 'auto')
     });
   }
 
-  const gpuP90 = proc.gpuPercentiles.p90 != null ? proc.gpuPercentiles.p90 : frameSummary.gpuP90;
-  const gpuP95 = proc.gpuPercentiles.p95;
-  const gpuWaitSt = stageByKey.gpuWait;
+  const gpuP90 = useRecentOnly ? frameSummary.gpuP90 : (proc.gpuPercentiles.p90 != null ? proc.gpuPercentiles.p90 : frameSummary.gpuP90);
+  const gpuP95 = useRecentOnly ? null : proc.gpuPercentiles.p95;
   if (
     (gpuP90 != null && gpuP90 > budgetMs * 0.85) ||
     (gpuP95 != null && gpuP95 > budgetMs * 1.1) ||
     (frameSummary.gpuMax != null && frameSummary.gpuMax > effectiveBudgetMs * 1.6) ||
     (frameMode === 'framestats' && gpuWaitSt.validCount > 0 && (gpuWaitSt.maxJank > effectiveBudgetMs * 0.5 || gpuWaitSt.shareJank >= 25))
   ) {
-    const sev =
+    const sev = capSev(
       (gpuP90 != null && gpuP90 > effectiveBudgetMs * 1.2) ||
-      (gpuP95 != null && gpuP95 > effectiveBudgetMs * 1.6) ||
-      gpuWaitSt.maxJank > effectiveBudgetMs
-        ? 'critical'
-        : 'warn';
+        (gpuP95 != null && gpuP95 > effectiveBudgetMs * 1.6) ||
+        (gpuWaitSt.avgJank > effectiveBudgetMs * 0.55 && gpuWaitSt.maxJank > effectiveBudgetMs)
+    );
     const ev: string[] = [];
     if (proc.gpuPercentiles.p90 != null) {
       ev.push(
@@ -551,7 +781,7 @@ export function analyzeGfxInfo(proc: GfxProcessData, hzMode: GfxHzMode = 'auto')
       );
     }
     if (gpuWaitSt.validCount > 0 && gpuWaitSt.maxJank > 0) {
-      ev.push(`Swap 后 GPU 执行等待均值 ${gpuWaitSt.avgJank.toFixed(2)}ms / 峰值 ${gpuWaitSt.maxJank.toFixed(2)}ms（占卡顿帧 ${gpuWaitSt.shareJank.toFixed(0)}%）`);
+      ev.push(`Swap 后 GPU 执行等待中位 ${gpuWaitSt.p50Jank.toFixed(2)}ms / 均值 ${gpuWaitSt.avgJank.toFixed(2)}ms / 峰值 ${gpuWaitSt.maxJank.toFixed(2)}ms（占卡顿帧 ${gpuWaitSt.shareJank.toFixed(0)}%）`);
     } else if (frameSummary.gpuMax != null) {
       ev.push(`逐帧 GpuCompleted 耗时峰值 ${frameSummary.gpuMax.toFixed(1)}ms`);
     }
@@ -562,9 +792,9 @@ export function analyzeGfxInfo(proc: GfxProcessData, hzMode: GfxHzMode = 'auto')
       stageKey: gpuWaitSt.validCount > 0 ? 'gpuWait' : 'issueCmd',
       title: 'D9 · GPU 渲染耗时逼近或超出帧预算',
       metric: gpuP90 != null ? `GPU P90 ${gpuP90.toFixed(1)}ms` : `GPU 等待峰值 ${gpuWaitSt.maxJank.toFixed(1)}ms`,
-      evidence: ev.join('；'),
-      causes: 'GPU 填充率或片元着色器负载过高（多层半透明叠加、全屏高斯模糊、高分屏 Overdraw）或设备发热导致 GPU 降频。',
-      advice: '降低 Overdraw 与透明图层叠加；检查 GPU 显存与纹理尺寸；在真机观察 GPU 频率是否被温控限频。'
+      evidence: `${ev.join('；')}${idleDvfsNote}`,
+      causes: 'GPU 填充率或片元着色器负载过高（多层半透明叠加、全屏高斯模糊、高分屏 Overdraw），或设备发热/静默省电导致 GPU 降频。',
+      advice: '降低 Overdraw 与透明图层叠加；检查 GPU 显存与纹理尺寸；在真机观察 GPU 频率是否处于温控限频或静默低频态。'
     });
   }
 
@@ -606,7 +836,45 @@ export function analyzeGfxInfo(proc: GfxProcessData, hzMode: GfxHzMode = 'auto')
     });
   }
 
-  if (c.frameDeadlineMissed != null && c.frameDeadlineMissed > 0 && findings.length === 0) {
+  if (isIdlePeriodic && idlePeriodicGapMs != null) {
+    findings.push({
+      id: 'D10-IDLE',
+      severity: 'info',
+      score: 55,
+      stageKey: null,
+      title: 'D10 · 无触摸静默定时刷新（低频冷帧放大耗时）',
+      metric: `每 ~${(idlePeriodicGapMs / 1000).toFixed(1)}s 刷新 1 帧`,
+      evidence: `近期 ${jankFramesList.length} 个卡顿帧均无触摸输入（InputEventId=0），相邻卡顿帧中位间隔 ${(idlePeriodicGapMs / 1000).toFixed(2)}s，期间设备回落低刷/低频省电态（DVFS）。`,
+      causes: '应用在无用户交互的前台静默期仍存在周期性 UI 状态刷新（如定时轮询流量/网速/状态或定时动画）。静默期间 CPU/GPU 已降频，单次定时唤醒需在冷频下完成重组与渲染，易超出 16.5ms 截止期而被记为卡顿。',
+      advice: '降低静默态 UI 刷新频率，或在 Compose/View 中缩小定时状态更新的局部重绘作用域；确认页面不可见或息屏时停止定时刷新任务。'
+    });
+  }
+
+  if (!useRecentOnly && (historyInfo.isAccumulated || historyInfo.divergenceKind != null)) {
+    const metricParts: string[] = [];
+    if (historyInfo.statsDurationLabel) metricParts.push(`已累积 ${historyInfo.statsDurationLabel}`);
+    if (historyInfo.divergenceKind != null && historyInfo.summaryJankPct != null && historyInfo.recentJankPct != null) {
+      metricParts.push(`汇总 ${historyInfo.summaryJankPct.toFixed(1)}% vs 近期 ${historyInfo.recentJankPct.toFixed(1)}%`);
+    }
+    findings.push({
+      id: 'D10-HIST',
+      severity: 'info',
+      score: 52,
+      stageKey: null,
+      title:
+        historyInfo.divergenceKind != null
+          ? 'D10 · 历史汇总与近期逐帧背离（存在历史堆积）'
+          : 'D10 · 统计窗口跨度较长（存在历史堆积风险）',
+      metric: metricParts.join(' · ') || `${summaryTotal ?? 0} 帧累积`,
+      evidence: historyInfo.warningText || '汇总数据为自 Stats since 起的进程生命周期累加值。',
+      causes:
+        'AOSP 的 Total / Janky / P50–P99 与 Jank 分类计数器在进程存活期间持续累积（不随页面切换自动清零），而 framestats 仅保留最近 ~120 帧环形缓冲，二者可能出现脏账拉高或稀释背离。',
+      advice:
+        '点击工具栏「🧹 重置统计 (reset)」清零历史计数，在手机上复现目标场景后再重新抓取；或在顶部切换「仅近期逐帧」口径屏蔽历史累积。'
+    });
+  }
+
+  if (c.frameDeadlineMissed != null && c.frameDeadlineMissed > 0 && !findings.some((f) => f.severity === 'critical' || f.severity === 'warn')) {
     findings.push({
       id: 'D10-DL',
       severity: 'warn',
@@ -620,13 +888,13 @@ export function analyzeGfxInfo(proc: GfxProcessData, hzMode: GfxHzMode = 'auto')
     });
   }
 
-  if (!findings.length) {
+  if (!findings.some((f) => f.severity === 'critical' || f.severity === 'warn')) {
     findings.push(
       isIdleZero
         ? {
             id: 'OK',
             severity: 'ok',
-            score: 0,
+            score: 25,
             stageKey: null,
             title: '统计周期内无渲染帧（静默/后台进程）',
             metric: '0 帧',
@@ -637,7 +905,7 @@ export function analyzeGfxInfo(proc: GfxProcessData, hzMode: GfxHzMode = 'auto')
         : {
             id: 'OK',
             severity: 'ok',
-            score: 0,
+            score: 25,
             stageKey: null,
             title: '未检测到明显渲染瓶颈',
             metric: `Janky ${effJankPct.toFixed(1)}%`,
@@ -652,6 +920,8 @@ export function analyzeGfxInfo(proc: GfxProcessData, hzMode: GfxHzMode = 'auto')
 
   return {
     frameMode,
+    scopeMode,
+    historyInfo,
     budgetMs,
     deadlineBudgetMs: detectedDeadlineMs,
     hzLabel,
@@ -680,13 +950,14 @@ export function analyzeGfxInfo(proc: GfxProcessData, hzMode: GfxHzMode = 'auto')
  */
 export function summarizeProcessesForComparison(
   processes: GfxProcessData[],
-  hzMode: GfxHzMode = 'auto'
+  hzMode: GfxHzMode = 'auto',
+  uptimeMs?: number | null
 ): GfxProcessRowSummary[] {
   return processes.map((proc, idx) => {
-    const a = analyzeGfxInfo(proc, hzMode);
-    const primary = a.findings[0];
+    const a = analyzeGfxInfo(proc, hzMode, { uptimeMs });
+    const primary = a.findings.find((f) => f.severity === 'critical' || f.severity === 'warn');
     let topCauseTag = '流畅';
-    if (primary && primary.id !== 'OK') {
+    if (primary) {
       topCauseTag = primary.title.replace(/^D\d+(?:-[A-Z]+)?\s*·\s*/, '').split('（')[0];
     }
     return {

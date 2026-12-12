@@ -15,13 +15,15 @@ export interface PluginGroupMeta {
 }
 
 export interface PluginTargetField {
-  kind: 'text' | 'checkbox';
+  kind: 'text' | 'checkbox' | 'button';
   /** 参数名，读取时作为 params[name] 传入 */
   name: string;
   label: string;
   placeholder?: string;
   title?: string;
   defaultValue?: string | boolean;
+  /** 当 kind === 'button' 时点击触发 */
+  onClick?: (ctx: PluginHostContext) => void | Promise<void>;
 }
 
 export interface PluginPerspectiveRow {
@@ -35,6 +37,13 @@ export interface PluginPerspectiveRow {
 
 export type PluginTargetParams = Record<string, string | boolean>;
 
+export interface DeviceCommandResult {
+  ok: boolean;
+  serial?: string;
+  stdout?: string;
+  error?: string;
+}
+
 export interface PluginHostContext {
   readonly appVersion: string;
   escHtml(v: unknown): string;
@@ -46,6 +55,9 @@ export interface PluginHostContext {
   setHeaderInfo(text: string): void;
   exportJson(filename: string, payload: unknown): void;
   getTargetParams(): PluginTargetParams;
+  setTargetParam(name: string, value: string | boolean): void;
+  runDeviceCommand(opts: { bridgeQuery: string; usbArgs: string[]; label?: string }): Promise<DeviceCommandResult>;
+  grabFromDevice(): Promise<void>;
   requestRerender(): void;
 }
 
@@ -121,6 +133,13 @@ export interface LegacyBridge {
   updateViewToggleUI(): void;
   switchDataSource(ds: string): void;
   parseInput(): void;
+  grabFromDevice(): Promise<void>;
+  runPluginCommand(
+    command: string,
+    bridgeQuery: string,
+    usbArgs: string[],
+    actionLabel?: string
+  ): Promise<DeviceCommandResult>;
 }
 
 declare global {

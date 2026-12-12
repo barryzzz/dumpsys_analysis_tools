@@ -17643,6 +17643,46 @@ async function grabFromDevice() {
   showToast('未检测到 adb 桥接服务：请执行 start-tool.sh 或双击 start-tool.bat 启动桥接后重试。', 'error');
 }
 
+// 供插件执行受控设备命令（如 gfxinfo reset），不覆盖输入框文本；自动适配 WebUSB 与 adb-bridge
+async function runPluginCommand(command, bridgeQuery, usbArgs, actionLabel) {
+  const label = actionLabel || command;
+  if (hasUsbAdb() && window.WebUsbAdb.isConnected()) {
+    const serial = window.WebUsbAdb.getSerial();
+    try {
+      const r = await window.WebUsbAdb.runDump(usbArgs);
+      if (r.exitCode !== 0 && r.exitCode !== undefined) {
+        return { ok: false, serial: serial, error: '设备返回退出码 ' + r.exitCode + (r.stderr ? '：' + r.stderr.trim().slice(0, 160) : '') };
+      }
+      return { ok: true, serial: serial, stdout: r.stdout || '' };
+    } catch (e) {
+      return { ok: false, serial: serial, error: 'USB 执行 ' + label + ' 失败：' + (e && e.message ? e.message : e) };
+    }
+  }
+  try {
+    const devices = await fetchDevicesViaBridge();
+    const online = devices.filter(function (d) { return d.state === 'device'; });
+    if (!online.length) {
+      return { ok: false, error: '未检测到在线设备，请检查 USB 连接与手机授权' };
+    }
+    const serial = online[0].serial;
+    let url = adbBridgeBase() + '/dump?device=' + encodeURIComponent(serial) + '&command=' + encodeURIComponent(command);
+    if (bridgeQuery) url += '&' + bridgeQuery;
+    const resp = await fetch(url);
+    const text = await resp.text().catch(function () { return ''; });
+    if (!resp.ok) {
+      return { ok: false, serial: serial, error: '桥接执行失败（' + resp.status + '）：' + text.slice(0, 160) };
+    }
+    return { ok: true, serial: serial, stdout: text };
+  } catch (e) {
+    const isNetworkErr = e instanceof TypeError || /Failed to fetch|NetworkError|network/i.test(e && e.message ? e.message : '');
+    if (isNetworkErr) {
+      showBridgeBootstrap();
+      return { ok: false, error: '未检测到 adb 桥接服务：请先启动 start-tool.sh / start-tool.bat 或使用 WebUSB 直连' };
+    }
+    return { ok: false, error: '执行 ' + label + ' 异常：' + (e && e.message ? e.message : e) };
+  }
+}
+
 // 显示「启动桥接」引导条（桥接离线且用户未确认过时）
 function showBridgeBootstrap() {
   const boot = document.getElementById('bridge-bootstrap');
@@ -17810,5 +17850,7 @@ window.__dumpsysLegacy = {
   updateDataSourceUI: updateDataSourceUI,
   updateViewToggleUI: updateViewToggleUI,
   switchDataSource: switchDataSource,
-  parseInput: parseInput
+  parseInput: parseInput,
+  grabFromDevice: grabFromDevice,
+  runPluginCommand: runPluginCommand
 };

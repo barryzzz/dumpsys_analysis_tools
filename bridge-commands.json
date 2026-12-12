@@ -11,7 +11,8 @@
       ],
       "targetMode": "append",
       "flags": {
-        "framestats": "framestats"
+        "framestats": "framestats",
+        "reset": "reset"
       }
     }
   }

@@ -4,6 +4,7 @@
   "baseArgs": ["shell", "dumpsys", "gfxinfo"],
   "targetMode": "append",
   "flags": {
-    "framestats": "framestats"
+    "framestats": "framestats",
+    "reset": "reset"
   }
 }

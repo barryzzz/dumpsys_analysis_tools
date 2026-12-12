@@ -196,4 +196,181 @@ Flags,IntendedVsync,Vsync,HandleInputStart,AnimationStart,PerformTraversalsStart
     // 2.8% jank launcher must NOT be flagged as 'bad' (严重卡顿)
     expect(launcherAnalysis.verdict.level).not.toBe('bad');
   });
+
+  it('prevents D5 Record Draw misattribution and D2 A14-A16 input-latency false positive on idle periodic Compose refresh', () => {
+    // 复现真机 com.lsl.clash_client（Jetpack Compose 10 Views，无触摸静默每 3s 刷新）：
+    // High input latency = 560（远超 Janky frames 98，InputEventId 全为 0），Slow UI thread = 93，但主线程耗时全在 Animation（7ms），Draw 仅 1.2ms；
+    // RenderThread IssueDrawCommands（7.5ms）与 GPU 等待（8.4ms）为真实瓶颈。
+    const rows: string[] = [];
+    const baseNs = 1228800000000000n;
+    for (let i = 0; i < 12; i++) {
+      const t0 = baseNs + BigInt(i) * 3018000000n; // 每 3.018s 一帧
+      const handleIn = t0 + 1100000n; // vsyncDelay 1.1ms
+      const animStart = handleIn + 7000n; // input 0.007ms
+      const travStart = animStart + 7000000n; // animation (Compose Recomposer) 7.0ms
+      const drawStart = travStart + 160000n; // measureLayout 0.16ms
+      const syncQueued = drawStart + 1260000n; // draw 1.26ms (light!)
+      const syncStart = syncQueued + 590000n; // syncWait 0.59ms
+      const issueStart = syncStart + 630000n; // syncUpload 0.63ms
+      const swapStart = issueStart + 7500000n; // issueCmd 7.50ms (real!)
+      const swapDone = swapStart + 2190000n; // swapBuffers 2.19ms
+      const frameDone = swapDone + 8430000n; // gpuWait 8.43ms (real!)
+      const deadline = t0 + 16500000n; // 16.5ms deadline
+      rows.push(
+        `0,${100 + i},${t0},${t0},0,${handleIn},${animStart},${travStart},${drawStart},${deadline},${handleIn},16666666,16500000,${syncQueued},${syncStart},${issueStart},${swapStart},${frameDone},58000,980000,${frameDone},${swapDone},${frameDone + 20000000n},${swapStart},`
+      );
+    }
+
+    const rawClash = `** Graphics info for pid 8671 [com.lsl.clash_client] **
+Total frames rendered: 592
+Janky frames: 98 (16.55%)
+50th percentile: 9ms
+90th percentile: 28ms
+95th percentile: 30ms
+99th percentile: 34ms
+Number Missed Vsync: 2
+Number High input latency: 560
+Number Slow UI thread: 93
+Number Slow bitmap uploads: 0
+Number Slow issue draw commands: 87
+Number Frame deadline missed: 98
+50th gpu percentile: 5ms
+90th gpu percentile: 11ms
+95th gpu percentile: 11ms
+99th gpu percentile: 13ms
+---PROFILEDATA---
+Flags,FrameTimelineVsyncId,IntendedVsync,Vsync,InputEventId,HandleInputStart,AnimationStart,PerformTraversalsStart,DrawStart,FrameDeadline,FrameStartTime,FrameInterval,WorkloadTarget,SyncQueued,SyncStart,IssueDrawCommandsStart,SwapBuffers,FrameCompleted,DequeueBufferDuration,QueueBufferDuration,GpuCompleted,SwapBuffersCompleted,DisplayPresentTime,CommandSubmissionCompleted,
+${rows.join('\n')}
+---PROFILEDATA---
+Total ViewRootImpl   : 1
+Total attached Views : 10`;
+
+    const model = parseGfxInfoDump(rawClash)!;
+    const analysis = analyzeGfxInfo(model.processes[0], 'auto');
+    const alertIds = analysis.findings.filter((f) => f.severity === 'critical' || f.severity === 'warn').map((f) => f.id);
+    // 真实瓶颈必须命中：D3（Compose 重组/Animation）、D7（IssueDrawCommands）、D9（GPU）
+    expect(alertIds).toContain('D3');
+    expect(alertIds).toContain('D7');
+    expect(alertIds).toContain('D9');
+    // 误报必须消除：D5（Record Draw）与 D2（高输入延迟告警）不得触发 critical/warn
+    expect(alertIds).not.toContain('D5');
+    expect(alertIds).not.toContain('D2');
+    // 应输出低优先级说明：AOSP 输入延迟计数口径异常 + 无触摸静默定时刷新
+    expect(analysis.findings.some((f) => f.id === 'D2-NOTE' && f.severity === 'info')).toBe(true);
+    expect(analysis.findings.some((f) => f.id === 'D10-IDLE' && f.severity === 'info')).toBe(true);
+    // D3 应识别出低 View 数 Compose 架构提示；且静默定时刷新场景下 D3/D7/D9 不应被夸大成 critical（应降级为 warn 并提示低频冷态）
+    const d3 = analysis.findings.find((f) => f.id === 'D3')!;
+    const d7 = analysis.findings.find((f) => f.id === 'D7')!;
+    expect(d3.title).toContain('Compose');
+    expect(d3.severity).toBe('warn');
+    expect(d7.severity).toBe('warn');
+    expect(d7.evidence).toContain('低频冷态');
+  });
+
+  it('audits RT_ANIMATION Flags=2 draw leak, GPU P99=4950ms sentinel, D7 vs gpuWait conflation, and low-jank/tiny-sample critical inflation', () => {
+    const rawAudit = `** Graphics info for pid 2859 [com.android.launcher3] **
+Total frames rendered: 1380
+Janky frames: 43 (3.12%)
+50th percentile: 8ms
+90th percentile: 19ms
+95th percentile: 24ms
+99th percentile: 36ms
+Number Missed Vsync: 4
+Number High input latency: 1216
+Number Slow UI thread: 18
+Number Slow bitmap uploads: 0
+Number Slow issue draw commands: 33
+Number Frame deadline missed: 43
+50th gpu percentile: 5ms
+90th gpu percentile: 9ms
+95th gpu percentile: 10ms
+99th gpu percentile: 4950ms
+GPU HISTOGRAM: 5ms=500 9ms=80 10ms=20 4950ms=1
+---PROFILEDATA---
+Flags,IntendedVsync,Vsync,InputEventId,HandleInputStart,AnimationStart,PerformTraversalsStart,DrawStart,FrameDeadline,FrameInterval,SyncQueued,SyncStart,IssueDrawCommandsStart,SwapBuffers,FrameCompleted,DequeueBufferDuration,QueueBufferDuration,GpuCompleted,SwapBuffersCompleted,
+2,100000000000,100000000000,0,100000000000,100000000000,100000000000,100000000000,100027500000,11111111,100004600000,100004650000,100004750000,100006000000,100010000000,12000,200000,100010000000,100006600000,
+0,100020000000,100020000000,1,100020500000,100020600000,100020700000,100021000000,100036500000,11111111,100021200000,100021300000,100021400000,100022800000,100041000000,12000,200000,100041000000,100023600000,
+---PROFILEDATA---
+
+** Graphics info for pid 1762 [system] **
+Total frames rendered: 16
+Janky frames: 1 (6.25%)
+50th percentile: 5ms
+90th percentile: 73ms
+95th percentile: 81ms
+99th percentile: 81ms
+Number High input latency: 30
+Number Slow UI thread: 1
+Number Slow issue draw commands: 1`;
+
+    const model = parseGfxInfoDump(rawAudit)!;
+    const launcher = model.processes.find((p) => p.processName === 'com.android.launcher3')!;
+    // 1) 非零帧进程中的 GPU P99=4950ms 异常哨兵桶应被过滤
+    expect(launcher.gpuPercentiles.p99).toBeNull();
+    expect(launcher.gpuHistogram.some((b) => b.ms >= 4900)).toBe(false);
+    // 2) Flags=2 (RT_ANIMATION) 的 4.6ms RT Vsync 偏移不得算入 UI Draw
+    expect(launcher.frames[0].stages.draw).toBe(0);
+    expect(launcher.frames[0].stageValid.draw).toBe(false);
+    expect(launcher.frames[0].stages.vsyncDelay).toBeCloseTo(4.6, 1);
+
+    const la = analyzeGfxInfo(launcher, 'auto');
+    // 3) 3.12% 流畅进程不应出现任何 critical 严重瓶颈；且纯 issueCmd 仅 1.4ms 而 gpuWait 17.4ms 时，D7 不应被 AOSP slowIssue=33 误触发
+    expect(la.findings.some((f) => f.severity === 'critical')).toBe(false);
+    expect(la.findings.some((f) => f.id === 'D7')).toBe(false);
+    expect(la.findings.some((f) => f.id === 'D9')).toBe(true);
+
+    // 4) 仅 16 帧 1 次卡顿的小样本进程不应被判为 bad / critical
+    const sys = model.processes.find((p) => p.processName === 'system')!;
+    const sa = analyzeGfxInfo(sys, 'auto');
+    expect(sa.verdict.level).not.toBe('bad');
+    expect(sa.findings.some((f) => f.severity === 'critical')).toBe(false);
+  });
+
+  it('detects historical accumulation (Stats since span), summary-vs-recent divergence, and supports recent-only scope mode', () => {
+    const smoothRows: string[] = [];
+    const baseNs = 500000000000000n;
+    for (let i = 0; i < 12; i++) {
+      const t0 = baseNs + BigInt(i) * 16666666n;
+      smoothRows.push(
+        `0,${i + 1},${t0},${t0},0,${t0 + 300000n},${t0 + 400000n},${t0 + 800000n},${t0 + 1400000n},${t0 + 16666666n},${t0 + 300000n},16666666,16666666,${t0 + 2200000n},${t0 + 2400000n},${t0 + 2800000n},${t0 + 4200000n},${t0 + 6000000n},50000,100000,${t0 + 6000000n},${t0 + 4600000n},${t0 + 22000000n},${t0 + 4200000n},`
+      );
+    }
+    // Uptime = 500900000ms, Stats since = 500000000ms -> 累积 900s = 15 分钟
+    // 历史汇总 35% 卡顿（脏账），但近期 12 帧 0% 卡顿 -> stale_worse 背离
+    const rawStale = `Uptime: 500900000 Realtime: 600000000
+** Graphics info for pid 9901 [com.example.staleapp] **
+Stats since: 500000000000000ns
+Total frames rendered: 1200
+Janky frames: 420 (35.00%)
+50th percentile: 14ms
+90th percentile: 32ms
+95th percentile: 40ms
+99th percentile: 55ms
+Number Slow UI thread: 300
+Number Slow issue draw commands: 250
+---PROFILEDATA---
+Flags,FrameTimelineVsyncId,IntendedVsync,Vsync,InputEventId,HandleInputStart,AnimationStart,PerformTraversalsStart,DrawStart,FrameDeadline,FrameStartTime,FrameInterval,WorkloadTarget,SyncQueued,SyncStart,IssueDrawCommandsStart,SwapBuffers,FrameCompleted,DequeueBufferDuration,QueueBufferDuration,GpuCompleted,SwapBuffersCompleted,DisplayPresentTime,CommandSubmissionCompleted,
+${smoothRows.join('\n')}
+---PROFILEDATA---`;
+
+    const model = parseGfxInfoDump(rawStale)!;
+    const proc = model.processes[0];
+
+    const autoA = analyzeGfxInfo(proc, 'auto', { uptimeMs: model.uptimeMs, scopeMode: 'auto' });
+    expect(autoA.historyInfo.statsDurationMs).toBe(900000);
+    expect(autoA.historyInfo.statsDurationLabel).toBe('15 分钟');
+    expect(autoA.historyInfo.isAccumulated).toBe(true);
+    expect(autoA.historyInfo.divergenceKind).toBe('stale_worse');
+    expect(autoA.findings.some((f) => f.id === 'D10-HIST')).toBe(true);
+    expect(autoA.verdict.level).toBe('bad');
+
+    // 切换为 recent 口径后：屏蔽历史汇总与历史计数器，仅凭近 12 帧判定为流畅 OK
+    const recentA = analyzeGfxInfo(proc, 'auto', { uptimeMs: model.uptimeMs, scopeMode: 'recent' });
+    expect(recentA.scopeMode).toBe('recent');
+    expect(recentA.effTotal).toBe(12);
+    expect(recentA.effJankCount).toBe(0);
+    expect(recentA.effJankPct).toBe(0);
+    expect(recentA.verdict.level).toBe('ok');
+    expect(recentA.findings.some((f) => f.severity === 'critical' || f.severity === 'warn')).toBe(false);
+  });
 });
