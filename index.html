@@ -3462,6 +3462,8 @@ class GfxViewController {
   selectedFrameIdx = -1;
   lastProc = null;
   lastAnalysis = null;
+  /** 「重新抓取」前的视图快照：解析完成后据此恢复视图与选中进程 */
+  pendingRegrab = null;
   reset(defaultViewMode = "detail") {
     this.viewMode = defaultViewMode;
     this.procSort = "jankPct";
@@ -3475,6 +3477,38 @@ class GfxViewController {
     this.selectedFrameIdx = -1;
     this.lastProc = null;
     this.lastAnalysis = null;
+    this.pendingRegrab = null;
+  }
+  /**
+   * 点击「📡 重新抓取」时先记录当前口径。
+   * 重新抓取是「刷新同一批数据」，不应把用户踢回全进程总览或丢掉下钻的进程；
+   * 与粘贴新文本 / 加载示例等「换一份数据」的解析区分开。
+   */
+  beginRegrab() {
+    this.pendingRegrab = {
+      viewMode: this.viewMode,
+      procName: this.lastProc ? this.lastProc.processName : "",
+      pid: this.lastProc ? this.lastProc.pid : null,
+      at: Date.now()
+    };
+  }
+  /** 新模型解析完成后的状态归位：重新抓取走「保持现状」，其余走默认重置 */
+  applyParsedModel(model) {
+    const keep = this.pendingRegrab && Date.now() - this.pendingRegrab.at < 12e4 ? this.pendingRegrab : null;
+    this.pendingRegrab = null;
+    const multiProc = model.processes.length > 1;
+    if (!keep) {
+      this.reset(multiProc ? "overview" : "detail");
+      return;
+    }
+    this.lastProc = null;
+    this.lastAnalysis = null;
+    this.selectedFrameIdx = -1;
+    const hit = model.processes.findIndex(
+      (p) => keep.pid != null && p.pid === keep.pid || !!keep.procName && p.processName === keep.procName
+    );
+    this.selectedProcIdx = hit >= 0 ? hit : 0;
+    this.viewMode = multiProc ? keep.viewMode : "detail";
   }
   renderToolbar(toolbarEl, model, ctx) {
     const esc = ctx.escHtml;
@@ -3487,8 +3521,11 @@ class GfxViewController {
     }).join("");
     const curProc = model.processes[this.selectedProcIdx] || model.processes[0];
     const recentFrameCount = curProc ? curProc.frames.length || curProc.profileRows.length : 0;
-    const resetPkg = curProc && isResettableProcessName(curProc.processName) ? curProc.processName : typeof ctx.getTargetParams().target === "string" ? ctx.getTargetParams().target.trim() : "";
-    toolbarEl.innerHTML = `<span class="it-title">📊 GfxInfo / 渲染性能</span>` + (multiProc ? `<span class="gfx-mode-switch"><button type="button" class="gfx-tab-btn${this.viewMode === "overview" ? " active" : ""}" data-gfx-mode="overview">🌐 全进程对比 (${model.processes.length})</button><button type="button" class="gfx-tab-btn${this.viewMode === "detail" ? " active" : ""}" data-gfx-mode="detail">📦 单进程详诊</button></span>` : "") + (multiProc && this.viewMode === "detail" ? `<span class="plg-lbl">进程：<select class="plg-sel" data-gfx-proc="1">${procOptions}</select></span>` : "") + `<span class="plg-lbl">刷新率预算：<select class="plg-sel" data-gfx-hz="1"><option value="auto"${this.hzMode === "auto" ? " selected" : ""}>自动识别（优先 FrameInterval / 默认 60Hz）</option><option value="60"${this.hzMode === "60" ? " selected" : ""}>60 Hz（16.67 ms）</option><option value="90"${this.hzMode === "90" ? " selected" : ""}>90 Hz（11.11 ms）</option><option value="120"${this.hzMode === "120" ? " selected" : ""}>120 Hz（8.33 ms）</option><option value="144"${this.hzMode === "144" ? " selected" : ""}>144 Hz（6.94 ms）</option></select></span>` + (this.viewMode === "detail" && recentFrameCount > 0 ? `<span class="plg-lbl">口径：<select class="plg-sel" data-gfx-scope="1" title="汇总统计会随进程生命周期累积；切换「仅近 N 帧」可屏蔽历史堆积"><option value="auto"${this.scopeMode === "auto" ? " selected" : ""}>综合（汇总 + 逐帧）</option><option value="recent"${this.scopeMode === "recent" ? " selected" : ""}>仅近 ${recentFrameCount} 帧（排除历史堆积）</option></select></span>` : "") + (this.viewMode === "detail" ? `<span class="plg-lbl">帧筛选：<select class="plg-sel" data-gfx-filter="1"><option value="all"${this.frameFilter === "all" ? " selected" : ""}>全部帧</option><option value="jank"${this.frameFilter === "jank" ? " selected" : ""}>仅卡顿帧 (&gt;预算)</option><option value="severe"${this.frameFilter === "severe" ? " selected" : ""}>严重卡顿 (&gt;2×预算)</option></select></span>` : "") + `<span class="spacer" style="flex:1"></span>` + (this.viewMode === "detail" ? `<button class="btn small gfx-reset-btn" type="button" data-gfx-reset="1" title="${esc(resetPkg ? `执行 dumpsys gfxinfo ${resetPkg} reset 清零该包历史计数，避免历史堆积污染` : "先填写目标包名后执行 gfxinfo reset 清零历史计数")}">🧹 重置统计 (reset)</button><button class="btn small" type="button" data-gfx-regrab="1" title="${esc(resetPkg ? `立即重新抓取 ${resetPkg} 的 dumpsys gfxinfo` : "立即从设备重新抓取 dumpsys gfxinfo")}">📡 重新抓取</button>` : "") + `<button class="btn small" type="button" data-gfx-export="1" title="导出包含耗时拆解与根因诊断结论的 JSON 报告">⬇ 导出报告</button><button class="btn small" type="button" data-gfx-reinput="1">✎ 重新输入</button>`;
+    const targetParam = ctx.getTargetParams().target;
+    const targetPkg = typeof targetParam === "string" ? targetParam.trim() : "";
+    const resetPkg = curProc && isResettableProcessName(curProc.processName) ? curProc.processName : targetPkg;
+    const regrabTitle = multiProc ? "按全系统范围重新抓取 dumpsys gfxinfo（保持「全进程对比」可用）" : resetPkg ? `立即重新抓取 ${resetPkg} 的 dumpsys gfxinfo` : "立即从设备重新抓取 dumpsys gfxinfo";
+    toolbarEl.innerHTML = `<span class="it-title">📊 GfxInfo / 渲染性能</span>` + (multiProc ? `<span class="gfx-mode-switch"><button type="button" class="gfx-tab-btn${this.viewMode === "overview" ? " active" : ""}" data-gfx-mode="overview">🌐 全进程对比 (${model.processes.length})</button><button type="button" class="gfx-tab-btn${this.viewMode === "detail" ? " active" : ""}" data-gfx-mode="detail">📦 单进程详诊</button></span>` : "") + (multiProc && this.viewMode === "detail" ? `<span class="plg-lbl">进程：<select class="plg-sel" data-gfx-proc="1">${procOptions}</select></span>` : "") + `<span class="plg-lbl">刷新率预算：<select class="plg-sel" data-gfx-hz="1"><option value="auto"${this.hzMode === "auto" ? " selected" : ""}>自动识别（优先 FrameInterval / 默认 60Hz）</option><option value="60"${this.hzMode === "60" ? " selected" : ""}>60 Hz（16.67 ms）</option><option value="90"${this.hzMode === "90" ? " selected" : ""}>90 Hz（11.11 ms）</option><option value="120"${this.hzMode === "120" ? " selected" : ""}>120 Hz（8.33 ms）</option><option value="144"${this.hzMode === "144" ? " selected" : ""}>144 Hz（6.94 ms）</option></select></span>` + (this.viewMode === "detail" && recentFrameCount > 0 ? `<span class="plg-lbl">口径：<select class="plg-sel" data-gfx-scope="1" title="汇总统计会随进程生命周期累积；切换「仅近 N 帧」可屏蔽历史堆积"><option value="auto"${this.scopeMode === "auto" ? " selected" : ""}>综合（汇总 + 逐帧）</option><option value="recent"${this.scopeMode === "recent" ? " selected" : ""}>仅近 ${recentFrameCount} 帧（排除历史堆积）</option></select></span>` : "") + (this.viewMode === "detail" ? `<span class="plg-lbl">帧筛选：<select class="plg-sel" data-gfx-filter="1"><option value="all"${this.frameFilter === "all" ? " selected" : ""}>全部帧</option><option value="jank"${this.frameFilter === "jank" ? " selected" : ""}>仅卡顿帧 (&gt;预算)</option><option value="severe"${this.frameFilter === "severe" ? " selected" : ""}>严重卡顿 (&gt;2×预算)</option></select></span>` : "") + `<span class="spacer" style="flex:1"></span>` + (this.viewMode === "detail" ? `<button class="btn small gfx-reset-btn" type="button" data-gfx-reset="1" title="${esc(resetPkg ? `执行 dumpsys gfxinfo ${resetPkg} reset 清零该包历史计数，避免历史堆积污染` : "先填写目标包名后执行 gfxinfo reset 清零历史计数")}">🧹 重置统计 (reset)</button>` : "") + `<button class="btn small" type="button" data-gfx-regrab="1" title="${esc(regrabTitle)}">📡 重新抓取</button>` + (!multiProc && targetPkg ? `<button class="btn small" type="button" data-gfx-regrab-all="1" title="清空「目标包名」并按全系统重新抓取，恢复「全进程对比」">🌐 全系统抓取</button>` : "") + `<button class="btn small" type="button" data-gfx-export="1" title="导出包含耗时拆解与根因诊断结论的 JSON 报告">⬇ 导出报告</button><button class="btn small" type="button" data-gfx-reinput="1">✎ 重新输入</button>`;
     toolbarEl.querySelectorAll("[data-gfx-mode]").forEach((btn) => {
       btn.addEventListener("click", () => {
         this.viewMode = btn.getAttribute("data-gfx-mode") || "detail";
@@ -3516,9 +3553,23 @@ class GfxViewController {
       void runGfxInfoReset(resetPkg, ctx);
     });
     toolbarEl.querySelector("[data-gfx-regrab]")?.addEventListener("click", () => {
-      if (isResettableProcessName(resetPkg)) {
-        ctx.setTargetParam("target", resetPkg);
+      const liveTargetRaw = ctx.getTargetParams().target;
+      const liveTarget = typeof liveTargetRaw === "string" ? liveTargetRaw.trim() : "";
+      this.beginRegrab();
+      if (multiProc) {
+        if (liveTarget) {
+          ctx.setTargetParam("target", "");
+          ctx.showToast("已清空目标包名：本次按全系统重新抓取，保持「全进程对比」可用", "success");
+        }
+      } else {
+        const pkg = isResettableProcessName(curProc ? curProc.processName : "") ? curProc.processName : liveTarget;
+        if (pkg && liveTarget !== pkg) ctx.setTargetParam("target", pkg);
       }
+      void ctx.grabFromDevice();
+    });
+    toolbarEl.querySelector("[data-gfx-regrab-all]")?.addEventListener("click", () => {
+      this.beginRegrab();
+      ctx.setTargetParam("target", "");
       void ctx.grabFromDevice();
     });
     toolbarEl.querySelector("[data-gfx-export]")?.addEventListener("click", () => this.exportReport(ctx));
@@ -4201,7 +4252,7 @@ const gfxInfoPlugin = {
   parseErrorMessage: "未检测到有效的 GfxInfo 数据，请确认是 dumpsys gfxinfo 输出（含 Total frames rendered / PROFILEDATA / Profile data in ms）",
   parse(rawText) {
     const model = parseGfxInfoDump(rawText);
-    controller$1.reset(model && model.processes.length > 1 ? "overview" : "detail");
+    if (model) controller$1.applyParsedModel(model);
     return model;
   },
   getHeaderSummary(model) {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { analyzeGfxInfo, summarizeProcessesForComparison } from './analyzer';
 import { parseGfxInfoDump } from './parser';
+import { GfxViewController } from './view';
 import sampleA10 from './samples/a10-framestats.txt?raw';
 import sampleA12 from './samples/a12-multiprocess.txt?raw';
 import sampleA14 from './samples/a14-framestats.txt?raw';
@@ -372,5 +373,52 @@ ${smoothRows.join('\n')}
     expect(recentA.effJankPct).toBe(0);
     expect(recentA.verdict.level).toBe('ok');
     expect(recentA.findings.some((f) => f.severity === 'critical' || f.severity === 'warn')).toBe(false);
+  });
+});
+
+describe('GfxViewController 重新抓取后的视图状态', () => {
+  it('多进程数据下点「重新抓取」：保持单进程详诊与当前下钻的进程', () => {
+    const multi = parseGfxInfoDump(sampleA12)!;
+    expect(multi.processes.length).toBeGreaterThan(1);
+
+    const c = new GfxViewController();
+    c.applyParsedModel(multi);
+    expect(c.viewMode).toBe('overview'); // 普通解析默认全进程对比
+
+    c.viewMode = 'detail';
+    c.selectedProcIdx = 1;
+    c.lastProc = multi.processes[1];
+    c.beginRegrab();
+
+    const refreshed = parseGfxInfoDump(sampleA12)!;
+    c.applyParsedModel(refreshed);
+    // 刷新后仍停留在单进程详诊，且选中同一个进程（按 pid 命中）
+    expect(c.viewMode).toBe('detail');
+    expect(c.selectedProcIdx).toBe(1);
+    expect(refreshed.processes[c.selectedProcIdx].pid).toBe(multi.processes[1].pid);
+  });
+
+  it('重新抓取到单进程数据时回落为单进程详诊；后续普通解析恢复默认视图', () => {
+    const multi = parseGfxInfoDump(sampleA12)!;
+    const c = new GfxViewController();
+    c.applyParsedModel(multi);
+    c.viewMode = 'detail';
+    c.selectedProcIdx = 0;
+    c.lastProc = multi.processes[0];
+    c.beginRegrab();
+
+    const single = parseGfxInfoDump(sampleA14)!;
+    expect(single.processes).toHaveLength(1);
+    c.applyParsedModel(single);
+    expect(c.viewMode).toBe('detail');
+    expect(c.selectedProcIdx).toBe(0);
+
+    // 粘贴新数据（非重新抓取）仍然回到默认视图
+    c.viewMode = 'detail';
+    c.beginRegrab();
+    c.applyParsedModel(parseGfxInfoDump(sampleA12)!);
+    expect(c.viewMode).toBe('detail'); // 重新抓取保态
+    c.applyParsedModel(parseGfxInfoDump(sampleA12)!);
+    expect(c.viewMode).toBe('overview'); // 无重新抓取标记 → 重置为总览
   });
 });

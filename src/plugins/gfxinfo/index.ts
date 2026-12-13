@@ -97,7 +97,7 @@ const gfxInfoPlugin: DumpsysPlugin<GfxInfoModel> = {
     '未检测到有效的 GfxInfo 数据，请确认是 dumpsys gfxinfo 输出（含 Total frames rendered / PROFILEDATA / Profile data in ms）',
   parse(rawText) {
     const model = parseGfxInfoDump(rawText);
-    controller.reset(model && model.processes.length > 1 ? 'overview' : 'detail');
+    if (model) controller.applyParsedModel(model);
     return model;
   },
   getHeaderSummary(model) {
