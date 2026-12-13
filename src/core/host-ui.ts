@@ -21,7 +21,7 @@ export function createHostContext(
 ): PluginHostContext {
   return {
     get appVersion(): string {
-      return getLegacy()?.appVersion || 'v1.61';
+      return getLegacy()?.appVersion || 'v1.63';
     },
     escHtml(v: unknown): string {
       const legacy = getLegacy();

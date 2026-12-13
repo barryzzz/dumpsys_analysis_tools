@@ -53,6 +53,7 @@ export class DumpsysPluginHost {
     for (const plugin of this.plugins.values()) {
       this.mountPluginMetadata(plugin);
     }
+    this.applyGroupOrder();
     const legacy = this.getLegacy();
     if (legacy) {
       legacy.renderDataSourceBar(true);
@@ -61,6 +62,28 @@ export class DumpsysPluginHost {
     if (typeof window.refreshVersionOptions === 'function') {
       window.refreshVersionOptions();
     }
+  }
+
+  /**
+   * 数据源栏固定顺序：老内置分组（Activity / Window / SurfaceFlinger）在前，
+   * 插件分组按 CANONICAL_ORDER 归一，未列出的插件排在最后（按 id 字母序）。
+   * 保证无论新增多少插件，数据源栏顺序稳定、不会因 import 顺序抖动。
+   */
+  private applyGroupOrder(): void {
+    const legacy = this.getLegacy();
+    const groups = legacy?.DATA_SOURCE_GROUPS;
+    if (!groups || !groups.length) return;
+    const CANONICAL_ORDER = ['activity', 'window', 'surfaceflinger', 'amstack', 'input', 'gfxinfo'];
+    const rank = (id: string): number => {
+      const i = CANONICAL_ORDER.indexOf(id);
+      return i < 0 ? CANONICAL_ORDER.length : i;
+    };
+    const sorted = groups
+      .map((g, i) => ({ g, i }))
+      .sort((a, b) => rank(a.g.id) - rank(b.g.id) || a.i - b.i)
+      .map((x) => x.g);
+    groups.length = 0;
+    sorted.forEach((g) => groups.push(g));
   }
 
   private mountPluginMetadata(plugin: DumpsysPlugin<unknown>): void {

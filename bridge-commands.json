@@ -1,6 +1,17 @@
 {
   "generatedBy": "vite build (src/plugins/*/bridge.json)",
   "commands": {
+    "amstack": {
+      "id": "amstack",
+      "label": "am stack list",
+      "baseArgs": [
+        "shell",
+        "am",
+        "stack",
+        "list"
+      ],
+      "targetMode": "none"
+    },
     "gfxinfo": {
       "id": "gfxinfo",
       "label": "gfxinfo",
@@ -14,6 +25,16 @@
         "framestats": "framestats",
         "reset": "reset"
       }
+    },
+    "input": {
+      "id": "input",
+      "label": "input",
+      "baseArgs": [
+        "shell",
+        "dumpsys",
+        "input"
+      ],
+      "targetMode": "none"
     }
   }
 }

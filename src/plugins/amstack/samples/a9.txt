@@ -1,0 +1,4 @@
+Stack id=1 bounds=[0,0][1080,2400] displayId=0 userId=0
+taskId=142: com.android.settings/com.android.settings.Settings bounds=[0,0][1080,2400] userId=0 visible=true topActivity=ComponentInfo{com.android.settings/com.android.settings.Settings}
+Stack id=0 bounds=[0,0][1080,2400] displayId=0 userId=0
+taskId=139: com.android.launcher3/com.android.launcher3.Launcher bounds=[0,0][1080,2400] userId=0 visible=false topActivity=ComponentInfo{com.android.launcher3/com.android.launcher3.Launcher}

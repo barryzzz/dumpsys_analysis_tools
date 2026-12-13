@@ -1379,13 +1379,6 @@ select.btn{
     </span>
   </div>
 
-  <!-- Input 视图专属工具条（仅 input 数据源显示） -->
-  <div class="input-toolbar" id="input-toolbar" style="display:none">
-    <span class="it-title">🎮 输入分发状态</span>
-    <span class="spacer"></span>
-    <button class="btn small" onclick="toggleInputPanel()">✎ 重新输入</button>
-  </div>
-
   <!-- 通用插件专属工具条（由当前激活插件按需渲染） -->
   <div class="plugin-toolbar" id="plugin-toolbar" style="display:none"></div>
 
@@ -1438,8 +1431,6 @@ select.btn{
       <div class="hwc-overlays" id="hwc-overlays"></div>
       <div class="acts-diag" id="acts-diag" style="display:none"></div>
     </div>
-    <!-- dumpsys input 排障面板（独立视图，非画布树） -->
-    <div class="input-view" id="input-view" style="display:none"></div>
     <!-- 通用插件视图挂载容器（所有插件复用，按当前激活插件动态渲染） -->
     <div class="plugin-view" id="plugin-view" style="display:none"></div>
     <div class="vsync-view" id="vsync-view" style="display:none"></div>
@@ -1571,14 +1562,7 @@ select.btn{
           <td style="color:var(--text-secondary)">—</td>
           <td>🖥 <b>SurfaceFlinger</b>（HWC 合成预览 / 层级树）</td>
         </tr>
-        <tr>
-          <td><code>am stack list</code></td>
-          <td>ATMS：<b>任务栈速览</b>（Stack → Task 两层，逻辑层摘要）</td>
-          <td>每个 Stack 的 id / bounds / displayId / userId，每个 Task 的可见性与栈顶 Activity</td>
-          <td>一眼看清前台 task、栈数量、display 分布、多窗口 / 分屏 / PIP 栈布局</td>
-          <td style="color:var(--text-secondary)">—</td>
-          <td>🗂 <b>Stack List</b>（任务栈速览面板，非层级树：概览卡 + 每栈布局判定全屏/分屏/PIP + 每 task 卡，点击看 topActivity 与详情）</td>
-        </tr>
+        
       </tbody>
     </table>
     <div class="modal-close"><button class="btn" onclick="closePerspectiveModal()">关闭</button></div>

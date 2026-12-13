@@ -1,0 +1,680 @@
+INPUT MANAGER (dumpsys input)
+
+Input Manager State:
+  Interactive: true
+  System UI Lights Out: false
+  Pointer Speed: 0
+  Pointer Gestures Enabled: true
+  Show Touches: false
+  Pointer Capture Enabled: false
+
+
+InputDebugConfig State
+    mInputDispatcherMajor: false
+    mInputDispatcherDetail: false
+    mInputDispatcherAll: false
+    mInputReaderAll: false
+    mInputTransportAll: false
+
+InputCommonConfig State
+    mTouchWakeupMode: 0
+    mSynergyMode: 0
+    mInjectEventStatus: 0
+    mRecordEventStatus: 0
+
+InputKnockConfig State
+    mKnockFeatureState: 0
+    mKnockDeviceProperty: 0
+    mKnockValidRegion: [0, 0, 0, 0]
+    mKnockInValidRegion: [0, 0, 0, 0]
+    mKnockAlgorithmPath: 
+    mKnockScoreThreshold: 0.00
+    mKnockUseFrame: 0
+    mKnockQuickMoveSpeed: 0.00
+    mKnockSensorThreshold: [60, 60, 60, 60]
+
+Knock Service State:
+    mKnockFeatureOpen: false
+    mKnockSnpeDlcInitResult: false
+    ignoreSensor: false
+    Display Version: 0
+    mDeviceRx: 6619222, mDeviceTx: 7012452
+    Knock Valid Rect: [-1,-1],[-1,-1]
+    Knock InValid Rect: [-1,-1],[-1,-1]
+    Knock Score: 0.600
+    isOpenNativeKnock: false
+    mKnockFeatureState: false
+    mSensorThresholdArray: [60,60,60,60] 
+    mKnockState.collectData: false
+    mKnockState.saveFrameCount: 3
+    mKnockState.waitUseFrameTime: 15
+
+Event Hub State:
+  BuiltInKeyboardId: 1
+  Devices:
+    1: uinput-fpc (aka device 0 - built-in keyboard)
+      Classes: KEYBOARD | GAMEPAD | JOYSTICK
+      Path: /dev/input/event7
+      Enabled: true
+      Descriptor: 0a2365ce4f51162539f3bf91469900de3a450172
+      Location: 
+      ControllerNumber: 1
+      UniqueId: 
+      Identifier: bus=0x0006, vendor=0x0000, product=0x0000, version=0x0000
+      KeyLayoutFile: /system/usr/keylayout/uinput-fpc.kl
+      KeyCharacterMapFile: /system/usr/keychars/Generic.kcm
+      ConfigurationFile: /system/usr/idc/uinput-fpc.idc
+      VideoDevice: <none>
+    2: lito-mtp-snd-card USB_3_5 Jack
+      Classes: SWITCH
+      Path: /dev/input/event6
+      Enabled: true
+      Descriptor: 1cc9a274cd1fade04bd2eaa44342504f7a719b00
+      Location: ALSA
+      ControllerNumber: 0
+      UniqueId: 
+      Identifier: bus=0x0000, vendor=0x0000, product=0x0000, version=0x0000
+      KeyLayoutFile: 
+      KeyCharacterMapFile: 
+      ConfigurationFile: 
+      VideoDevice: <none>
+    3: lito-mtp-snd-card Button Jack
+      Classes: KEYBOARD
+      Path: /dev/input/event5
+      Enabled: true
+      Descriptor: 0599b6381d11dd5570316c2f98fd9c7e6fa13e9d
+      Location: ALSA
+      ControllerNumber: 0
+      UniqueId: 
+      Identifier: bus=0x0000, vendor=0x0000, product=0x0000, version=0x0000
+      KeyLayoutFile: /system/usr/keylayout/Generic.kl
+      KeyCharacterMapFile: /system/usr/keychars/Generic.kcm
+      ConfigurationFile: 
+      VideoDevice: <none>
+    6: qpnp_pon
+      Classes: KEYBOARD
+      Path: /dev/input/event0
+      Enabled: true
+      Descriptor: fb60d4f4370f5dbe8267b63d38dea852987571ab
+      Location: qpnp_pon/input0
+      ControllerNumber: 0
+      UniqueId: 
+      Identifier: bus=0x0000, vendor=0x0000, product=0x0000, version=0x0000
+      KeyLayoutFile: /system/usr/keylayout/Generic.kl
+      KeyCharacterMapFile: /system/usr/keychars/Generic.kcm
+      ConfigurationFile: 
+      VideoDevice: <none>
+    7: NVTCapacitiveTouchScreen
+      Classes: KEYBOARD | TOUCH | TOUCH_MT
+      Path: /dev/input/event3
+      Enabled: true
+      Descriptor: 4d66f665abaf83d5d35852472ba90bd54ccd79ae
+      Location: input/ts
+      ControllerNumber: 0
+      UniqueId: 
+      Identifier: bus=0x001c, vendor=0x0000, product=0x0000, version=0x0000
+      KeyLayoutFile: /system/usr/keylayout/Generic.kl
+      KeyCharacterMapFile: /system/usr/keychars/Generic.kcm
+      ConfigurationFile: 
+      VideoDevice: <none>
+    8: gpio-keys
+      Classes: KEYBOARD
+      Path: /dev/input/event2
+      Enabled: true
+      Descriptor: 485d69228e24f5e46da1598745890b214130dbc4
+      Location: gpio-keys/input0
+      ControllerNumber: 0
+      UniqueId: 
+      Identifier: bus=0x0019, vendor=0x0001, product=0x0001, version=0x0100
+      KeyLayoutFile: /system/usr/keylayout/gpio-keys.kl
+      KeyCharacterMapFile: /system/usr/keychars/Generic.kcm
+      ConfigurationFile: 
+      VideoDevice: <none>
+    5: uinput-goodix
+      Classes: KEYBOARD
+      Path: /dev/input/event1
+      Enabled: true
+      Descriptor: 8862082f14a8ccadb800e6ec8548cd896f6332c2
+      Location: 
+      ControllerNumber: 0
+      UniqueId: 
+      Identifier: bus=0x0000, vendor=0x0000, product=0x0000, version=0x0000
+      KeyLayoutFile: /system/usr/keylayout/uinput-goodix.kl
+      KeyCharacterMapFile: /system/usr/keychars/Generic.kcm
+      ConfigurationFile: /system/usr/idc/uinput-goodix.idc
+      VideoDevice: <none>
+    4: lito-mtp-snd-card Headset Jack
+      Classes: SWITCH
+      Path: /dev/input/event4
+      Enabled: true
+      Descriptor: f1dc3382ac40c5e417e4c461150a1f8dd54d49cf
+      Location: ALSA
+      ControllerNumber: 0
+      UniqueId: 
+      Identifier: bus=0x0000, vendor=0x0000, product=0x0000, version=0x0000
+      KeyLayoutFile: 
+      KeyCharacterMapFile: 
+      ConfigurationFile: 
+      VideoDevice: <none>
+    -1: Virtual
+      Classes: KEYBOARD | ALPHAKEY | DPAD | VIRTUAL
+      Path: <virtual>
+      Enabled: true
+      Descriptor: a718a782d34bc767f4689c232d64d527998ea7fd
+      Location: 
+      ControllerNumber: 0
+      UniqueId: <virtual>
+      Identifier: bus=0x0000, vendor=0x0000, product=0x0000, version=0x0000
+      KeyLayoutFile: /system/usr/keylayout/Generic.kl
+      KeyCharacterMapFile: /system/usr/keychars/Virtual.kcm
+      ConfigurationFile: 
+      VideoDevice: <none>
+  Unattached video devices:
+    <none>
+
+Input Reader State (Nums of device: 9):
+  Device 0: uinput-fpc
+    EventHub Devices: [ 0 ] 
+    Generation: 27
+    IsExternal: false
+    AssociatedDisplayPort: <none>
+    AssociatedDisplayUniqueId: <none>
+    HasMic:     false
+    Sources: 0x01000511
+    KeyboardType: 1
+    ControllerNum: 1
+    Motion Ranges:
+      GENERIC_1: source=0x01000010, min=0.000, max=1.000, flat=0.000, fuzz=0.000, resolution=0.000
+    Keyboard Input Mapper:
+      Parameters:
+        OrientationAware: true
+        HandlesKeyRepeat: false
+      KeyboardType: 1
+      Orientation: 0
+      KeyDowns: 0 keys currently down
+      MetaState: 0x0
+      DownTime: 0
+    Joystick Input Mapper:
+      Axes:
+        GENERIC_1: min=0.00000, max=1.00000, flat=0.00000, fuzz=0.00000, resolution=0.00000
+          scale=0.00392, offset=0.00000, highScale=0.00392, highOffset=0.00000
+          rawAxis=2, rawMin=0, rawMax=255, rawFlat=0, rawFuzz=0, rawResolution=0
+  Device 6: lito-mtp-snd-card Headset Jack
+    EventHub Devices: [ 4 ] 
+    Generation: 18
+    IsExternal: false
+    AssociatedDisplayPort: <none>
+    AssociatedDisplayUniqueId: <none>
+    HasMic:     false
+    Sources: 0x80000000
+    KeyboardType: 0
+    ControllerNum: 0
+    Switch Input Mapper:
+      SwitchValues: 0
+  Device 8: lito-mtp-snd-card USB_3_5 Jack
+    EventHub Devices: [ 2 ] 
+    Generation: 24
+    IsExternal: false
+    AssociatedDisplayPort: <none>
+    AssociatedDisplayUniqueId: <none>
+    HasMic:     false
+    Sources: 0x80000000
+    KeyboardType: 0
+    ControllerNum: 0
+    Switch Input Mapper:
+      SwitchValues: 0
+  Device 7: lito-mtp-snd-card Button Jack
+    EventHub Devices: [ 3 ] 
+    Generation: 21
+    IsExternal: false
+    AssociatedDisplayPort: <none>
+    AssociatedDisplayUniqueId: <none>
+    HasMic:     false
+    Sources: 0x00000101
+    KeyboardType: 1
+    ControllerNum: 0
+    Keyboard Input Mapper:
+      Parameters:
+        OrientationAware: false
+        HandlesKeyRepeat: false
+      KeyboardType: 1
+      Orientation: 0
+      KeyDowns: 0 keys currently down
+      MetaState: 0x0
+      DownTime: 0
+  Device 3: NVTCapacitiveTouchScreen
+    EventHub Devices: [ 7 ] 
+    Generation: 51
+    IsExternal: false
+    AssociatedDisplayPort: <none>
+    AssociatedDisplayUniqueId: <none>
+    HasMic:     false
+    Sources: 0x00001103
+    KeyboardType: 1
+    ControllerNum: 0
+    Motion Ranges:
+      X: source=0x00001002, min=0.000, max=1079.000, flat=0.000, fuzz=0.000, resolution=0.000
+      Y: source=0x00001002, min=0.000, max=2399.000, flat=0.000, fuzz=0.000, resolution=0.000
+      PRESSURE: source=0x00001002, min=0.000, max=1.000, flat=0.000, fuzz=0.000, resolution=0.000
+    Keyboard Input Mapper:
+      Parameters:
+        OrientationAware: false
+        HandlesKeyRepeat: false
+      KeyboardType: 1
+      Orientation: 0
+      KeyDowns: 0 keys currently down
+      MetaState: 0x0
+      DownTime: 0
+    Touch Input Mapper (mode - DIRECT):
+      Parameters:
+        GestureMode: MULTI_TOUCH
+        DeviceType: TOUCH_SCREEN
+        AssociatedDisplay: hasAssociatedDisplay=true, isExternal=false, displayId=''
+        OrientationAware: true
+      Raw Touch Axes:
+        X: min=0, max=1079, flat=0, fuzz=0, resolution=0
+        Y: min=0, max=2399, flat=0, fuzz=0, resolution=0
+        Pressure: unknown range
+        TouchMajor: unknown range
+        TouchMinor: unknown range
+        ToolMajor: unknown range
+        ToolMinor: unknown range
+        Orientation: unknown range
+        Distance: unknown range
+        TiltX: unknown range
+        TiltY: unknown range
+        TrackingId: min=0, max=65535, flat=0, fuzz=0, resolution=0
+        Slot: min=0, max=9, flat=0, fuzz=0, resolution=0
+      Calibration:
+        touch.size.calibration: none
+        touch.pressure.calibration: none
+        touch.orientation.calibration: none
+        touch.distance.calibration: none
+        touch.coverage.calibration: none
+      Affine Transformation:
+        X scale: 1.000
+        X ymix: 0.000
+        X offset: 0.000
+        Y xmix: 0.000
+        Y scale: 1.000
+        Y offset: 0.000
+      Viewport INTERNAL: displayId=0, uniqueId=local:4630946480857061761, port=129, orientation=0, logicalFrame=[0, 0, 1080, 2400], physicalFrame=[0, 0, 1080, 2400], deviceSize=[1080, 2400], isActive=[1]
+      RawSurfaceWidth: 1080px
+      RawSurfaceHeight: 2400px
+      SurfaceLeft: 0
+      SurfaceTop: 0
+      SurfaceRight: 1080
+      SurfaceBottom: 2400
+      PhysicalWidth: 1080px
+      PhysicalHeight: 2400px
+      PhysicalLeft: 0
+      PhysicalTop: 0
+      SurfaceOrientation: 0
+      Translation and Scaling Factors:
+        XTranslate: 0.000
+        YTranslate: 0.000
+        XScale: 1.000
+        YScale: 1.000
+        XPrecision: 1.000
+        YPrecision: 1.000
+        GeometricScale: 1.000
+        PressureScale: 0.000
+        SizeScale: 0.000
+        OrientationScale: 0.000
+        DistanceScale: 0.000
+        HaveTilt: false
+        TiltXCenter: 0.000
+        TiltXScale: 0.000
+        TiltYCenter: 0.000
+        TiltYScale: 0.000
+      Last Raw Button State: 0x00000000
+      Last Raw Touch: pointerCount=0
+      Last Cooked Button State: 0x00000000
+      Last Cooked Touch: pointerCount=0
+      Stylus Fusion:
+        ExternalStylusConnected: false
+        External Stylus ID: -1
+        External Stylus Data Timeout: 9223372036854775807
+      External Stylus State:
+        When: 9223372036854775807
+        Pressure: 0.000000
+        Button State: 0x00000000
+        Tool Type: 0
+  Device 5: uinput-goodix
+    EventHub Devices: [ 5 ] 
+    Generation: 15
+    IsExternal: false
+    AssociatedDisplayPort: <none>
+    AssociatedDisplayUniqueId: <none>
+    HasMic:     false
+    Sources: 0x00000101
+    KeyboardType: 1
+    ControllerNum: 0
+    Keyboard Input Mapper:
+      Parameters:
+        OrientationAware: true
+        HandlesKeyRepeat: false
+      KeyboardType: 1
+      Orientation: 0
+      KeyDowns: 0 keys currently down
+      MetaState: 0x0
+      DownTime: 0
+  Device 2: gpio-keys
+    EventHub Devices: [ 8 ] 
+    Generation: 6
+    IsExternal: false
+    AssociatedDisplayPort: <none>
+    AssociatedDisplayUniqueId: <none>
+    HasMic:     false
+    Sources: 0x00000101
+    KeyboardType: 1
+    ControllerNum: 0
+    Keyboard Input Mapper:
+      Parameters:
+        OrientationAware: false
+        HandlesKeyRepeat: false
+      KeyboardType: 1
+      Orientation: 0
+      KeyDowns: 0 keys currently down
+      MetaState: 0x0
+      DownTime: 0
+  Device 4: qpnp_pon
+    EventHub Devices: [ 6 ] 
+    Generation: 12
+    IsExternal: false
+    AssociatedDisplayPort: <none>
+    AssociatedDisplayUniqueId: <none>
+    HasMic:     false
+    Sources: 0x00000101
+    KeyboardType: 1
+    ControllerNum: 0
+    Keyboard Input Mapper:
+      Parameters:
+        OrientationAware: false
+        HandlesKeyRepeat: false
+      KeyboardType: 1
+      Orientation: 0
+      KeyDowns: 0 keys currently down
+      MetaState: 0x0
+      DownTime: 11932437421000
+  Device -1: Virtual
+    EventHub Devices: [ -1 ] 
+    Generation: 3
+    IsExternal: false
+    AssociatedDisplayPort: <none>
+    AssociatedDisplayUniqueId: <none>
+    HasMic:     false
+    Sources: 0x00000301
+    KeyboardType: 2
+    ControllerNum: 0
+    Keyboard Input Mapper:
+      Parameters:
+        OrientationAware: false
+        HandlesKeyRepeat: false
+      KeyboardType: 2
+      Orientation: 0
+      KeyDowns: 0 keys currently down
+      MetaState: 0x0
+      DownTime: 0
+  Configuration:
+    ExcludedDeviceNames: [qti-haptics, qcom-hv-haptics, aw8697_haptic, drv260x:haptics, aw8624_haptic, awinic_haptic]
+    VirtualKeyQuietTime: 100.0ms
+    PointerVelocityControlParameters: scale=1.000, lowThreshold=500.000, highThreshold=3000.000, acceleration=3.000
+    WheelVelocityControlParameters: scale=1.000, lowThreshold=15.000, highThreshold=50.000, acceleration=4.000
+    PointerGesture:
+      Enabled: true
+      QuietInterval: 100.0ms
+      DragMinSwitchSpeed: 50.0px/s
+      TapInterval: 150.0ms
+      TapDragInterval: 200.0ms
+      TapSlop: 20.0px
+      MultitouchSettleInterval: 100.0ms
+      MultitouchMinDistance: 15.0px
+      SwipeTransitionAngleCosine: 0.3
+      SwipeMaxWidthRatio: 0.2
+      MovementSpeedRatio: 0.8
+      ZoomSpeedRatio: 0.3
+      Viewports:
+        Viewport INTERNAL: displayId=0, uniqueId=local:4630946480857061761, port=129, orientation=0, logicalFrame=[0, 0, 1080, 2400], physicalFrame=[0, 0, 1080, 2400], deviceSize=[1080, 2400], isActive=[1]
+
+Input Classifier State:
+  Motion Classifier:
+    <nullptr>
+
+Input Dispatcher State:
+  DispatchEnabled: true
+  DispatchFrozen: false
+  InputFilterEnabled: false
+  FocusedDisplayId: 0
+  FocusedApplications:
+    displayId=0, name='ActivityRecord{178f97c u0 com.miui.home/.launcher.Launcher t2}', dispatchingTimeout=5000ms
+  FocusedWindows:
+    displayId=0, name='14faebe com.miui.home/com.miui.home.launcher.Launcher'
+  FocusRequests:
+    displayId=0, name='14faebe com.miui.home/com.miui.home.launcher.Launcher' result='OK'
+  FocusedWindowRequestedPointerCapture: false
+  CurrentWindowWithPointerCapture: None
+  TouchStates: <no displays touched>
+  Display: 0
+    Windows:
+      0: name='9ba4b35 RoundCornerBottom', id=88, displayId=0, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=true, alpha=1.00, flags=NOT_FOCUSABLE | NOT_TOUCHABLE | NOT_TOUCH_MODAL | SPLIT_TOUCH | HARDWARE_ACCELERATED | SLIPPERY, type=2024, frame=[0,2302][1080,2400], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[0,2302][1080,2400], inputFeatures=0x0, ownerPid=2995, ownerUid=1000, dispatchingTimeout=5000ms, trustedOverlay=true, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (TRANSLATE)
+            1.0000  -0.0000  0.0000
+            -0.0000  1.0000  -2302.0000
+            0.0000  0.0000  1.0000
+      1: name='27692f2 RoundCornerTop', id=83, displayId=0, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=true, alpha=1.00, flags=NOT_FOCUSABLE | NOT_TOUCHABLE | NOT_TOUCH_MODAL | SPLIT_TOUCH | HARDWARE_ACCELERATED | SLIPPERY, type=2024, frame=[0,0][1080,142], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[0,0][1080,142], inputFeatures=0x0, ownerPid=2995, ownerUid=1000, dispatchingTimeout=5000ms, trustedOverlay=true, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (IDENTITY)
+      2: name='8474db0 GestureStubRight', id=66, displayId=0, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=true, alpha=1.00, flags=NOT_FOCUSABLE | NOT_TOUCH_MODAL | LAYOUT_IN_SCREEN, type=2027, frame=[1026,892][1080,2332], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=<empty>, inputFeatures=0x0, ownerPid=3039, ownerUid=10079, dispatchingTimeout=5000ms, trustedOverlay=true, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (TRANSLATE)
+            1.0000  -0.0000  -1026.0000
+            -0.0000  1.0000  -892.0000
+            0.0000  0.0000  1.0000
+      3: name='f451c81 GestureStubLeft', id=65, displayId=0, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=true, alpha=1.00, flags=NOT_FOCUSABLE | NOT_TOUCH_MODAL | LAYOUT_IN_SCREEN, type=2027, frame=[0,892][54,2332], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=<empty>, inputFeatures=0x0, ownerPid=3039, ownerUid=10079, dispatchingTimeout=5000ms, trustedOverlay=true, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (TRANSLATE)
+            1.0000  -0.0000  0.0000
+            -0.0000  1.0000  -892.0000
+            0.0000  0.0000  1.0000
+      4: name='c059bb GestureStubHome', id=69, displayId=0, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=true, alpha=1.00, flags=NOT_FOCUSABLE | NOT_TOUCH_MODAL | TOUCHABLE_WHEN_WAKING | LAYOUT_IN_SCREEN, type=2024, frame=[0,2332][1080,2400], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[0,2332][1080,2400], inputFeatures=0x0, ownerPid=3039, ownerUid=10079, dispatchingTimeout=5000ms, trustedOverlay=true, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (TRANSLATE)
+            1.0000  -0.0000  0.0000
+            -0.0000  1.0000  -2332.0000
+            0.0000  0.0000  1.0000
+      5: name='5fd80a8 NavigationBar0', id=92, displayId=0, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=true, alpha=1.00, flags=NOT_FOCUSABLE | NOT_TOUCH_MODAL | TOUCHABLE_WHEN_WAKING | WATCH_OUTSIDE_TOUCH | SPLIT_TOUCH | HARDWARE_ACCELERATED, type=2019, frame=[0,2356][1080,2400], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[0,2356][1080,2400], inputFeatures=0x0, ownerPid=2995, ownerUid=1000, dispatchingTimeout=5000ms, trustedOverlay=true, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (TRANSLATE)
+            1.0000  -0.0000  0.0000
+            -0.0000  1.0000  -2356.0000
+            0.0000  0.0000  1.0000
+      6: name='6c50f2f control_center', id=120, displayId=0, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=true, alpha=1.00, flags=NOT_FOCUSABLE | NOT_TOUCH_MODAL | LAYOUT_IN_SCREEN | LAYOUT_INSET_DECOR | WATCH_OUTSIDE_TOUCH | SPLIT_TOUCH | HARDWARE_ACCELERATED | DRAWS_SYSTEM_BAR_BACKGROUNDS, type=2017, frame=[0,1200][1080,1201], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=<empty>, inputFeatures=0x0, ownerPid=2995, ownerUid=1000, dispatchingTimeout=5000ms, trustedOverlay=true, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (TRANSLATE)
+            1.0000  -0.0000  0.0000
+            -0.0000  1.0000  -1200.0000
+            0.0000  0.0000  1.0000
+      7: name='e9ef786 StatusBar', id=96, displayId=0, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=true, alpha=1.00, flags=NOT_FOCUSABLE | SPLIT_TOUCH | HARDWARE_ACCELERATED | DRAWS_SYSTEM_BAR_BACKGROUNDS, type=2000, frame=[0,0][1080,95], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[0,0][1080,95], inputFeatures=0x0, ownerPid=2995, ownerUid=1000, dispatchingTimeout=5000ms, trustedOverlay=true, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (IDENTITY)
+      8: name='c60a33a LauncherOverlayWindow:com.miui.newhome', id=2254, displayId=0, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=true, alpha=0.00, flags=NOT_FOCUSABLE | NOT_TOUCHABLE | LAYOUT_IN_SCREEN | LAYOUT_INSET_DECOR | WATCH_OUTSIDE_TOUCH | SPLIT_TOUCH | HARDWARE_ACCELERATED | TRANSLUCENT_NAVIGATION | DRAWS_SYSTEM_BAR_BACKGROUNDS, type=04, frame=[0,0][1080,2400], globalScale=1.000000, applicationInfo.name=ActivityRecord{178f97c u0 com.miui.home/.launcher.Launcher t2}, applicationInfo.token=0xb40000773102fa10, touchableRegion=[0,0][1080,2400], inputFeatures=0x0, ownerPid=19442, ownerUid=10219, dispatchingTimeout=5000ms, trustedOverlay=false, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (IDENTITY)
+      9: name='14faebe com.miui.home/com.miui.home.launcher.Launcher', id=2255, displayId=0, portalToDisplayId=-1, paused=false, focusable=true, hasWallpaper=true, visible=true, alpha=1.00, flags=NOT_TOUCH_MODAL | LAYOUT_IN_SCREEN | LAYOUT_INSET_DECOR | SHOW_WALLPAPER | SPLIT_TOUCH | HARDWARE_ACCELERATED | TRANSLUCENT_STATUS | DRAWS_SYSTEM_BAR_BACKGROUNDS, type=FIRST_APPLICATION_WINDOW, frame=[0,0][1080,2400], globalScale=1.000000, applicationInfo.name=ActivityRecord{178f97c u0 com.miui.home/.launcher.Launcher t2}, applicationInfo.token=0xb40000773102fa10, touchableRegion=[0,0][1080,2400], inputFeatures=0x0, ownerPid=3039, ownerUid=10079, dispatchingTimeout=5000ms, trustedOverlay=false, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (IDENTITY)
+      10: name='Wallpaper BBQ wrapper#1', id=110, displayId=0, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=false, alpha=0.00, flags=NOT_TOUCH_MODAL, type=UNKNOWN, frame=[0,0][1080,2400], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=<empty>, inputFeatures=NO_INPUT_CHANNEL, ownerPid=2734, ownerUid=10101, dispatchingTimeout=5000ms, trustedOverlay=false, hasToken=false, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (IDENTITY)
+      11: name='25e50a4 com.miui.miwallpaper.wallpaperservice.MiuiKeyguardPictorialWallpaper', id=109, displayId=0, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=true, alpha=0.00, flags=NOT_FOCUSABLE | NOT_TOUCHABLE | LAYOUT_IN_SCREEN | LAYOUT_NO_LIMITS | SCALED | LAYOUT_INSET_DECOR, type=2013, frame=[0,0][0,0], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[0,0][1080,2400], inputFeatures=0x0, ownerPid=2734, ownerUid=10101, dispatchingTimeout=5000ms, trustedOverlay=false, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (IDENTITY)
+      12: name='Wallpaper BBQ wrapper#0', id=58, displayId=0, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=true, alpha=1.00, flags=NOT_TOUCH_MODAL, type=UNKNOWN, frame=[0,0][1080,2400], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=<empty>, inputFeatures=NO_INPUT_CHANNEL, ownerPid=2734, ownerUid=10101, dispatchingTimeout=5000ms, trustedOverlay=false, hasToken=false, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (IDENTITY)
+      13: name='ec34e7e com.miui.miwallpaper.wallpaperservice.ImageWallpaper', id=57, displayId=0, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=true, alpha=1.00, flags=NOT_FOCUSABLE | NOT_TOUCHABLE | LAYOUT_IN_SCREEN | LAYOUT_NO_LIMITS | SCALED | LAYOUT_INSET_DECOR, type=2013, frame=[0,0][0,0], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[0,0][1080,2400], inputFeatures=0x0, ownerPid=2734, ownerUid=10101, dispatchingTimeout=5000ms, trustedOverlay=false, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (IDENTITY)
+  Global monitors in display 0:
+    0: 'PointerEventDispatcher0 (server)', 
+  Gesture monitors in display 0:
+    0: 'miui-gesture (server)', 
+  RecentQueue: length=10
+    MotionEvent(action=MOVE), age=3406547ms
+    MotionEvent(action=MOVE), age=3406540ms
+    MotionEvent(action=MOVE), age=3406531ms
+    MotionEvent(action=UP), age=3406481ms
+    FocusEvent(hasFocus=false), age=3406284ms
+    FocusEvent(hasFocus=true), age=3406282ms
+    MotionEvent(action=DOWN), age=3347435ms
+    MotionEvent(action=UP), age=3347428ms
+    KeyEvent(action=DOWN), age=3336980ms
+    KeyEvent(action=UP), age=3336747ms
+  PendingEvent: <none>
+  InboundQueue: <empty>
+  ReplacedKeys: <empty>
+  Connections:
+    630: channelName='c60a33a LauncherOverlayWindow:com.miui.newhome (server)', windowName='c60a33a LauncherOverlayWindow:com.miui.newhome (server)', status=NORMAL, monitor=false, responsive=true
+      OutboundQueue: <empty>
+      WaitQueue: <empty>
+    524: channelName='9ba4b35 RoundCornerBottom (server)', windowName='9ba4b35 RoundCornerBottom (server)', status=NORMAL, monitor=false, responsive=true
+      OutboundQueue: <empty>
+      WaitQueue: <empty>
+    537: channelName='75fefaf SecondaryHomeHandle0 (server)', windowName='75fefaf SecondaryHomeHandle0 (server)', status=NORMAL, monitor=false, responsive=true
+      OutboundQueue: <empty>
+      WaitQueue: <empty>
+    495: channelName='8474db0 GestureStubBottom (server)', windowName='8474db0 GestureStubBottom (server)', status=NORMAL, monitor=false, responsive=true
+      OutboundQueue: <empty>
+      WaitQueue: <empty>
+    488: channelName='27692f2 RoundCornerTop (server)', windowName='27692f2 RoundCornerTop (server)', status=NORMAL, monitor=false, responsive=true
+      OutboundQueue: <empty>
+      WaitQueue: <empty>
+    408: channelName='14faebe com.miui.home/com.miui.home.launcher.Launcher (server)', windowName='14faebe com.miui.home/com.miui.home.launcher.Launcher (server)', status=NORMAL, monitor=false, responsive=true
+      OutboundQueue: <empty>
+      WaitQueue: <empty>
+    526: channelName='recents_animation_input_consumer (server)', windowName='recents_animation_input_consumer (server)', status=NORMAL, monitor=false, responsive=true
+      OutboundQueue: <empty>
+      WaitQueue: <empty>
+    574: channelName='25e50a4 com.miui.miwallpaper.wallpaperservice.MiuiKeyguardPictorialWallpaper (server)', windowName='25e50a4 com.miui.miwallpaper.wallpaperservice.MiuiKeyguardPictorialWallpaper (server)', status=NORMAL, monitor=false, responsive=true
+      OutboundQueue: <empty>
+      WaitQueue: <empty>
+    207: channelName='PointerEventDispatcher0 (server)', windowName='PointerEventDispatcher0 (server)', status=NORMAL, monitor=true, responsive=true
+      OutboundQueue: <empty>
+      WaitQueue: <empty>
+    533: channelName='6cfb7b9 pip-dismiss-overlay (server)', windowName='6cfb7b9 pip-dismiss-overlay (server)', status=NORMAL, monitor=false, responsive=true
+      OutboundQueue: <empty>
+      WaitQueue: <empty>
+    535: channelName='38a5a7d ShellDropTarget (server)', windowName='38a5a7d ShellDropTarget (server)', status=NORMAL, monitor=false, responsive=true
+      OutboundQueue: <empty>
+      WaitQueue: <empty>
+    482: channelName='7b3eae5 NotificationShade (server)', windowName='7b3eae5 NotificationShade (server)', status=NORMAL, monitor=false, responsive=true
+      OutboundQueue: <empty>
+      WaitQueue: <empty>
+    546: channelName='1906010 NotificationModalWindowManager (server)', windowName='1906010 NotificationModalWindowManager (server)', status=NORMAL, monitor=false, responsive=true
+      OutboundQueue: <empty>
+      WaitQueue: <empty>
+    620: channelName='6c50f2f control_center (server)', windowName='6c50f2f control_center (server)', status=NORMAL, monitor=false, responsive=true
+      OutboundQueue: <empty>
+      WaitQueue: <empty>
+    551: channelName='1d344f2 InputMethod (server)', windowName='1d344f2 InputMethod (server)', status=NORMAL, monitor=false, responsive=true
+      OutboundQueue: <empty>
+      WaitQueue: <empty>
+    486: channelName='e9ef786 StatusBar (server)', windowName='e9ef786 StatusBar (server)', status=NORMAL, monitor=false, responsive=true
+      OutboundQueue: <empty>
+      WaitQueue: <empty>
+    219: channelName='miui-gesture (server)', windowName='miui-gesture (server)', status=NORMAL, monitor=true, responsive=true
+      OutboundQueue: <empty>
+      WaitQueue: <empty>
+    493: channelName='f451c81 GestureStubBottom (server)', windowName='f451c81 GestureStubBottom (server)', status=NORMAL, monitor=false, responsive=true
+      OutboundQueue: <empty>
+      WaitQueue: <empty>
+    480: channelName='ec34e7e com.miui.miwallpaper.wallpaperservice.ImageWallpaper (server)', windowName='ec34e7e com.miui.miwallpaper.wallpaperservice.ImageWallpaper (server)', status=NORMAL, monitor=false, responsive=true
+      OutboundQueue: <empty>
+      WaitQueue: <empty>
+    483: channelName='5fd80a8 NavigationBar0 (server)', windowName='5fd80a8 NavigationBar0 (server)', status=NORMAL, monitor=false, responsive=true
+      OutboundQueue: <empty>
+      WaitQueue: <empty>
+    491: channelName='c059bb GestureStubHome (server)', windowName='c059bb GestureStubHome (server)', status=NORMAL, monitor=false, responsive=true
+      OutboundQueue: <empty>
+      WaitQueue: <empty>
+  AppSwitch: not pending
+  Configuration:
+    KeyRepeatDelay: 50ms
+    KeyRepeatTimeout: 400ms
+    LatencyTracker:
+      mTimelines.size() = 0
+      mEventTimes.size() = 0
+    LatencyAggregator:
+      Sketches:
+        mDownSketches[0]->num_values = 0 size = 0.0KB mMoveSketches[0]->num_values = 0 size = 0.0KB
+        mDownSketches[1]->num_values = 0 size = 0.0KB mMoveSketches[1]->num_values = 0 size = 0.0KB
+        mDownSketches[2]->num_values = 0 size = 0.0KB mMoveSketches[2]->num_values = 0 size = 0.0KB
+        mDownSketches[3]->num_values = 0 size = 0.0KB mMoveSketches[3]->num_values = 0 size = 0.0KB
+        mDownSketches[4]->num_values = 0 size = 0.0KB mMoveSketches[4]->num_values = 0 size = 0.0KB
+        mDownSketches[5]->num_values = 0 size = 0.0KB mMoveSketches[5]->num_values = 0 size = 0.0KB
+        mDownSketches[6]->num_values = 0 size = 0.0KB mMoveSketches[6]->num_values = 0 size = 0.0KB
+      mNumSketchEventsProcessed=0
+      mLastSlowEventTime=0
+      mNumEventsSinceLastSlowEventReport = 0
+      mNumSkippedSlowEvents = 0
+  MIUIRecentQueue: size:0
+
+Input Dispatcher State at time of last three times ANR:
+  ANR:
+    Time: 2026-10-29 19:44:06
+    Reason: ActivityRecord{72d55f9 u0 com.android.browser/.BrowserActivity t288} does not have a focused window
+    Window: ActivityRecord{72d55f9 u0 com.android.browser/.BrowserActivity t288}
+  DispatchEnabled: true
+  DispatchFrozen: false
+  InputFilterEnabled: false
+  FocusedDisplayId: 0
+  FocusedApplications:
+    displayId=0, name='ActivityRecord{72d55f9 u0 com.android.browser/.BrowserActivity t288}', dispatchingTimeout=5000ms
+  FocusedWindows: <none>
+  FocusRequests:
+    displayId=0, name='2915552 com.android.browser/com.android.browser.BrowserActivity' result='NOT_VISIBLE'
+  FocusedWindowRequestedPointerCapture: false
+  CurrentWindowWithPointerCapture: None
+  TouchStates: <no displays touched>
+  Display: 0
+    Windows:
+      0: name='9ba4b35 RoundCornerBottom', id=88, displayId=0, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=true, alpha=1.00, flags=NOT_FOCUSABLE | NOT_TOUCHABLE | NOT_TOUCH_MODAL | SPLIT_TOUCH | HARDWARE_ACCELERATED | SLIPPERY, type=2024, frame=[0,2302][1080,2400], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[0,2302][1080,2400], inputFeatures=0x0, ownerPid=2995, ownerUid=1000, dispatchingTimeout=5000ms, trustedOverlay=true, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (TRANSLATE)
+            1.0000  0.0000  -0.0000
+            0.0000  1.0000  -2302.0000
+            0.0000  0.0000  1.0000
+      1: name='27692f2 RoundCornerTop', id=83, displayId=0, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=true, alpha=1.00, flags=NOT_FOCUSABLE | NOT_TOUCHABLE | NOT_TOUCH_MODAL | SPLIT_TOUCH | HARDWARE_ACCELERATED | SLIPPERY, type=2024, frame=[0,0][1080,142], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[0,0][1080,142], inputFeatures=0x0, ownerPid=2995, ownerUid=1000, dispatchingTimeout=5000ms, trustedOverlay=true, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (IDENTITY)
+      2: name='8474db0 GestureStubRight', id=66, displayId=0, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=true, alpha=1.00, flags=NOT_FOCUSABLE | NOT_TOUCH_MODAL | LAYOUT_IN_SCREEN, type=2027, frame=[1026,892][1080,2332], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[1026,892][1080,2332], inputFeatures=0x0, ownerPid=3039, ownerUid=10079, dispatchingTimeout=5000ms, trustedOverlay=true, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (TRANSLATE)
+            1.0000  0.0000  -1026.0000
+            0.0000  1.0000  -892.0000
+            0.0000  0.0000  1.0000
+      3: name='f451c81 GestureStubLeft', id=65, displayId=0, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=true, alpha=1.00, flags=NOT_FOCUSABLE | NOT_TOUCH_MODAL | LAYOUT_IN_SCREEN | HARDWARE_ACCELERATED, type=2027, frame=[0,892][54,2332], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[0,892][54,2332], inputFeatures=0x0, ownerPid=3039, ownerUid=10079, dispatchingTimeout=5000ms, trustedOverlay=true, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (TRANSLATE)
+            1.0000  0.0000  -0.0000
+            0.0000  1.0000  -892.0000
+            0.0000  0.0000  1.0000
+      4: name='c059bb GestureStubHome', id=69, displayId=0, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=true, alpha=1.00, flags=NOT_FOCUSABLE | NOT_TOUCH_MODAL | TOUCHABLE_WHEN_WAKING | LAYOUT_IN_SCREEN, type=2024, frame=[0,2332][1080,2400], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[0,2332][1080,2400], inputFeatures=0x0, ownerPid=3039, ownerUid=10079, dispatchingTimeout=5000ms, trustedOverlay=true, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (TRANSLATE)
+            1.0000  0.0000  -0.0000
+            0.0000  1.0000  -2332.0000
+            0.0000  0.0000  1.0000
+      5: name='5fd80a8 NavigationBar0', id=92, displayId=0, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=true, alpha=1.00, flags=NOT_FOCUSABLE | NOT_TOUCH_MODAL | TOUCHABLE_WHEN_WAKING | WATCH_OUTSIDE_TOUCH | SPLIT_TOUCH | HARDWARE_ACCELERATED, type=2019, frame=[0,2356][1080,2400], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[0,2356][1080,2400], inputFeatures=0x0, ownerPid=2995, ownerUid=1000, dispatchingTimeout=5000ms, trustedOverlay=true, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (TRANSLATE)
+            1.0000  0.0000  -0.0000
+            0.0000  1.0000  -2356.0000
+            0.0000  0.0000  1.0000
+      6: name='6c50f2f control_center', id=120, displayId=0, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=true, alpha=1.00, flags=NOT_FOCUSABLE | NOT_TOUCH_MODAL | LAYOUT_IN_SCREEN | LAYOUT_INSET_DECOR | WATCH_OUTSIDE_TOUCH | SPLIT_TOUCH | HARDWARE_ACCELERATED | DRAWS_SYSTEM_BAR_BACKGROUNDS, type=2017, frame=[0,0][0,0], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=<empty>, inputFeatures=0x0, ownerPid=2995, ownerUid=1000, dispatchingTimeout=5000ms, trustedOverlay=true, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (IDENTITY)
+      7: name='e9ef786 StatusBar', id=96, displayId=0, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=true, alpha=1.00, flags=NOT_FOCUSABLE | SPLIT_TOUCH | HARDWARE_ACCELERATED | DRAWS_SYSTEM_BAR_BACKGROUNDS, type=2000, frame=[0,0][1080,95], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[0,0][1080,95], inputFeatures=0x0, ownerPid=2995, ownerUid=1000, dispatchingTimeout=5000ms, trustedOverlay=true, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (IDENTITY)
+      8: name='6cecb31 Splash Screen com.android.browser', id=630, displayId=0, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=true, alpha=1.00, flags=NOT_FOCUSABLE | NOT_TOUCHABLE | LAYOUT_IN_SCREEN | LAYOUT_INSET_DECOR | ALT_FOCUSABLE_IM | HARDWARE_ACCELERATED | DRAWS_SYSTEM_BAR_BACKGROUNDS, type=APPLICATION_STARTING, frame=[0,0][1080,2400], globalScale=1.000000, applicationInfo.name=ActivityRecord{72d55f9 u0 com.android.browser/.BrowserActivity t288}, applicationInfo.token=0xb400007730d15260, touchableRegion=[0,0][1080,2400], inputFeatures=0x0, ownerPid=2995, ownerUid=1000, dispatchingTimeout=5000ms, trustedOverlay=true, hasToken=true, touchOcclusionMode=USE_OPACITY
+        transform (ROT_0) (IDENTITY)
+      9: name='2915552 com.android.browser/com.android.browser.BrowserActivity', id=642, displayId=0, portalToDisplayId=-1, paused=false, focusable=true, hasWallpaper=false, visible=false, alpha=1.00, flags=NOT_TOUCH_MODAL | LAYOUT_IN_SCREEN | LAYOUT_INSET_DECOR | SPLIT_TOUCH | HARDWARE_ACCELERATED | TRANSLUCENT_STATUS | TRANSLUCENT_NAVIGATION | DRAWS_SYSTEM_BAR_BACKGROUNDS, type=FIRST_APPLICATION_WINDOW, frame=[0,0][1080,2400], globalScale=1.000000, applicationInfo.name=ActivityRecord{72d55f9 u0 com.android.browser/.BrowserActivity t288}, applicationInfo.token=0xb400007730d15260, touchableRegion=[0,0][1080,2400], inputFeatures=0x0, ownerPid=23990, ownerUid=10062, dispatchingTimeout=5000ms, trustedOverlay=false, hasToken=true, touchOcclusionMode=USE_OPACITY
+        transform (ROT_0) (IDENTITY)
+      10: name='recents_animation_input_consumer', id=68, displayId=0, portalToDisplayId=-1, paused=false, focusable=true, hasWallpaper=false, visible=false, alpha=1.00, flags=0x0, type=2022, frame=[0,0][1080,2400], globalScale=1.000000, applicationInfo.name=recents_animation_input_consumer, applicationInfo.token=0xb40000771e9bff30, touchableRegion=[0,0][1080,2400], inputFeatures=0x0, ownerPid=1703, ownerUid=1000, dispatchingTimeout=5000ms, trustedOverlay=true, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (IDENTITY)
+      11: name='LauncherOverlayWindow:com.miui.newhome#0', id=638, displayId=0, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=false, alpha=0.00, flags=NOT_TOUCH_MODAL, type=04, frame=[0,0][1080,2400], globalScale=1.000000, applicationInfo.name=ActivityRecord{178f97c u0 com.miui.home/.launcher.Launcher t2}, applicationInfo.token=0xb40000773102fa10, touchableRegion=<empty>, inputFeatures=NO_INPUT_CHANNEL, ownerPid=9943, ownerUid=10219, dispatchingTimeout=0ms, trustedOverlay=false, hasToken=false, touchOcclusionMode=USE_OPACITY
+        transform (ROT_0) (IDENTITY)
+      12: name='Wallpaper BBQ wrapper#1', id=110, displayId=0, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=false, alpha=0.00, flags=NOT_TOUCH_MODAL, type=UNKNOWN, frame=[0,0][1080,2400], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=<empty>, inputFeatures=NO_INPUT_CHANNEL, ownerPid=2734, ownerUid=10101, dispatchingTimeout=5000ms, trustedOverlay=false, hasToken=false, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (IDENTITY)
+      13: name='25e50a4 com.miui.miwallpaper.wallpaperservice.MiuiKeyguardPictorialWallpaper', id=109, displayId=0, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=false, alpha=0.00, flags=NOT_FOCUSABLE | NOT_TOUCHABLE | LAYOUT_IN_SCREEN | LAYOUT_NO_LIMITS | SCALED | LAYOUT_INSET_DECOR, type=2013, frame=[0,0][0,0], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[0,0][1080,2400], inputFeatures=0x0, ownerPid=2734, ownerUid=10101, dispatchingTimeout=5000ms, trustedOverlay=false, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (IDENTITY)
+      14: name='Wallpaper BBQ wrapper#0', id=58, displayId=0, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=false, alpha=1.00, flags=NOT_TOUCH_MODAL, type=UNKNOWN, frame=[-37,-82][1117,2484], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=<empty>, inputFeatures=NO_INPUT_CHANNEL, ownerPid=2734, ownerUid=10101, dispatchingTimeout=5000ms, trustedOverlay=false, hasToken=false, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (SCALE TRANSLATE)
+            0.9350  -0.0000  35.5310
+            -0.0000  0.9350  77.6071
+            0.0000  0.0000  1.0000
+      15: name='ec34e7e com.miui.miwallpaper.wallpaperservice.ImageWallpaper', id=57, displayId=0, portalToDisplayId=-1, paused=false, focusable=false, hasWallpaper=false, visible=false, alpha=1.00, flags=NOT_FOCUSABLE | NOT_TOUCHABLE | LAYOUT_IN_SCREEN | LAYOUT_NO_LIMITS | SCALED | LAYOUT_INSET_DECOR, type=2013, frame=[0,0][0,0], globalScale=1.000000, applicationInfo.name=, applicationInfo.token=<null>, touchableRegion=[0,0][1080,2400], inputFeatures=0x0, ownerPid=2734, ownerUid=10101, dispatchingTimeout=5000ms, trustedOverlay=false, hasToken=true, touchOcclusionMode=BLOCK_UNTRUSTED
+        transform (ROT_0) (IDENTITY)
+
+

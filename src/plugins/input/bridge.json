@@ -1,0 +1,6 @@
+{
+  "id": "input",
+  "label": "input",
+  "baseArgs": ["shell", "dumpsys", "input"],
+  "targetMode": "none"
+}
